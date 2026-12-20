@@ -15,7 +15,7 @@ index 16901b1..0000000 100644
 +static nvn_mtl3_span_table g_m3_addr_audit;
 +static int g_m3_addr_audit_state = -1;   // guarded by g_res_mu: -1 unknown, 0 off, 1 on, -2 failed
  static _Atomic unsigned g_image_heap_n, g_image_heap_comp_n, g_big_n, g_pair_n, g_sparse_n;   // g_big_n: large pools in chunks, whose buffers overlap (BIG_MIN); g_pair_n: storage pairs (pair_texture); g_sparse_n: sparse virtual pools whose runs alias physical pools and replaced run buffers
-@@ -547,6 +550,41 @@
+@@ -547,6 +550,47 @@
  static void res_q_put(id<MTLAllocation> r, int add) {   // Caller holds g_res_mu
      if (g_res_qn == g_res_qcap) { g_res_qcap = g_res_qcap ? 2 * g_res_qcap : 256; g_res_q = realloc_or_die(g_res_q, g_res_qcap * sizeof *g_res_q, "the residency changes"); }
      g_res_q[g_res_qn++] = (res_op){CFBridgingRetain(r), add};
