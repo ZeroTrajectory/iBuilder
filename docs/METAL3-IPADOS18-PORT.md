@@ -122,7 +122,9 @@ Most importantly, S2Arm has a **partial Metal 3 sparse-texture route**: classic 
 
 The evidence must be interpreted carefully: S2Arm has a dual-backend GPU smoke test and a separate NVN sparse page-table unit test. The page-table test uses a simulated page table and checks memory semantics; it is not itself an iOS GPU test. The source has an optional real-GPU sparse upload readback check, and its comments report local M3 testing, but the public real-device compatibility list at the inspected commit contains no iPad entry. Its iPadOS 18+ platform statement is therefore a useful implementation reference, **not proof of an M1 iPad Pro on iPadOS 18.7 running Switch games**.
 
-The API matrix now records what can be reused from S2Arm and what remains unmatched in the pinned iBuilder source. No S2Arm code has been copied into the user's branch: its code is a large, independently evolved fork, and its outer project is Apache-2.0 while the imported NVN graphics code carries separate MIT / upstream attribution obligations.
+The S2Arm reference also demonstrates older-API NVN2 task / mesh draws, a classic `MTLBinaryArchive` pipeline cache, and separate Metal 3.2 helper metallibs; it is more complete than the D2R and Manosaba references in those areas. Its `t_nvn_mesh.m` is designed to run under both M4 and forced M3. Its archive notes gate writes on iOS 18.0–18.3 after reported Metal writer crashes, while its author records successful writes on 18.4 / 18.7.x.
+
+The API matrix now records what can be reused from S2Arm and what remains unmatched in the pinned iBuilder source. The largest remaining semantic gap is iBuilder's more advanced 3D sparse mapping / physical-page aliasing / GPU-writeback behavior. No S2Arm code has been copied into the user's branch: its code is a large, independently evolved fork, and its outer project is Apache-2.0 while the imported NVN graphics code carries separate MIT / upstream attribution obligations.
 
 ## Detailed API mapping
 
