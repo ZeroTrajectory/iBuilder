@@ -1,0 +1,95 @@
+# Metal 3 / iPadOS 18 compatibility port
+
+Status: initial source audit; no compatibility claim yet.
+Target device: iPad Pro 12.9-inch (2021), Apple M1, 16 GB RAM, iPadOS 18.7.
+Working branch: `metal3/ipados18`.
+Audit date: 2026-12-20.
+
+## Goal
+
+Keep `main` aligned with upstream iBuilderNX and develop an isolated build that can install and run on the M1 iPad Pro under iPadOS 18.7. The target is a genuine Metal 3 execution path, not an app that merely lowers its deployment target or bypasses a device check.
+
+The first scope is M1 + iPadOS 18.x. Broader devices and older OS versions are out of scope until this target is proven.
+
+## Repository baseline
+
+- Fork: `ZeroTrajectory/iBuilder`.
+- Fork `main` and upstream `Absenti/iBuilder` were both at `aaf8104223eb96726d8009ca4c389209de4fdfad` (2026-12-18, v0.2.6 release metadata commit) at the start of this work.
+- The working branch was created from that `main` commit. Do not develop directly on `main`.
+- The app project's deployment target in `ios-app/project.yml` is currently iOS 17.0. This does not mean the game engine supports iOS 17/18.
+- `ios-app/HyperCore/App/DeviceCompat.swift` sets `requiredOS = 26` and checks `MTLGPUFamilyMetal4`.
+- That file documents the bundled engine host as having an iOS 26 minimum OS load command. Lowering the Swift app's deployment target alone therefore cannot make the host load on iPadOS 18.
+- Current build documentation asks for macOS + Xcode 27, Rust, .NET 9, CMake, XcodeGen, ldid and Python 3. The documented GitHub Actions macOS runner/Xcode 26.6 is not sufficient for the current app build.
+
+## Confirmed engine blockers
+
+The upstream engine source at `seedds/nxnative` revision `a3663659`, file `dm/gfx/nvn/nvn_mtl.m`, is about 19,500 lines and contains hundreds of Metal 4 API references. The current engine line is newer still.
+
+The NVN rendering path uses Metal 4 types and operations including:
+
+- `MTL4CommandQueue`, `MTL4CommandBuffer`, command allocators and commit feedback;
+- `MTL4RenderCommandEncoder` and `MTL4ComputeCommandEncoder`;
+- `MTL4ArgumentTable` resource binding;
+- Metal 4 residency sets, visibility options and explicit barriers;
+- Metal 4 timestamp/counter heaps and newer sparse-texture mapping paths.
+
+The source does contain a classic Metal fallback, but it is deliberately limited. The `mtl_device_classic()` entry point is used for GL/Vulkan shader-capture setup; when Metal 4 is unavailable, the current code sets `g_classic`, drops presents, and the NVN path still refuses to run. This is not a usable Metal 3 NVN backend.
+
+Likewise, `DM_PSO_MTL4=0` or selecting the classic `MTLDevice` pipeline compiler is not sufficient: it changes pipeline creation, not the main NVN command queue/encoder/resource synchronization architecture.
+
+## Porting strategy
+
+Implement a real backend boundary in the engine and keep the existing Metal 4 implementation intact:
+
+1. **Baseline and API inventory**
+   - Pin and document the exact nxnative/NX2Apple inputs used by this fork.
+   - Group every Metal 4 call site by queue/submit, render/compute encoding, resource binding, residency/aliasing, barriers, sparse textures, counters and presentation.
+   - Identify semantics that need a Metal 3 equivalent versus optional diagnostics/optimizations that can be disabled.
+   - Find the last pre-Metal-4 NVN renderer in nxnative history, if available, and use it as a behavioral reference rather than blindly reverting today's engine.
+
+2. **Metal 3 command submission**
+   - Add a classic `MTLCommandQueue` backend for NVN game execution.
+   - Map command buffer lifetime, completion feedback, upload ordering and frame submission to Metal 3.
+   - Implement explicit ordering using supported Metal 3 fences/events or encoder boundaries as appropriate; do not assume Metal 4 barrier semantics carry over unchanged.
+
+3. **Resource binding and residency**
+   - Replace argument-table writes with supported buffer/texture/sampler binding paths.
+   - Rebuild resource lifetime and residency assumptions without `MTLResidencySet` / Metal 4 visibility options.
+   - Audit aliased virtual-memory pools, sparse textures, staging uploads and cross-queue dependencies for correctness and M1 memory pressure.
+
+4. **Shaders and pipeline preparation**
+   - Audit Metal Shading Language emitted by the translator and host.
+   - Retain MSL 4.0 only behind availability checks; emit or select a language version supported by iPadOS 18 for this build.
+   - Keep the app's shader-preparation cache key/compiler options identical to the runtime host's options.
+   - Revisit the shader-chain identifier whenever translator output or shader ABI changes; never stamp a library with a chain identifier it does not implement.
+
+5. **iOS app, host and packaging**
+   - Build a separate iOS 18-compatible host dylib and engine-inputs archive.
+   - Check every Mach-O `minos` load command, linked framework/API availability and Swift `@available` path.
+   - Make the compatibility report distinguish Metal 3 and Metal 4 rather than treating every pre-iOS-26 device as unsupported.
+   - Keep the increased-memory-limit entitlement and verify the final IPA after signing.
+
+6. **Device validation**
+   - First prove a minimal NVN scene with render + compute + texture upload + presentation.
+   - Then test a small game and only then heavy games.
+   - Check correctness, crashes, memory pressure, thermal behavior and frame pacing on the actual M1 iPad Pro / iPadOS 18.7.
+
+## Acceptance criteria
+
+A build is not considered Metal 3-compatible merely because it installs or opens. It must:
+
+- launch on iPadOS 18.7 without loading an iOS-26-only host;
+- report and use the Metal 3 backend on M1;
+- build and prepare a game using the on-device pipeline;
+- boot an NVN game, submit render and compute work, upload/sample textures and present frames;
+- preserve save data and the app's existing import/export behavior;
+- contain no reachable Metal 4-only code path on the Metal 3 runtime;
+- pass engine/app regression checks and be tested on the target iPad.
+
+## Guardrails
+
+- Do not change `main`; all work belongs on `metal3/ipados18`.
+- Do not remove Metal 4 code from the upstream path.
+- Do not fake compatibility by changing only `requiredOS`, `minos`, or a GPU-family check.
+- Do not package or label an IPA as compatible until the acceptance criteria above are met.
+- Games, keys and firmware are not part of this repository change; use only dumps and keys the device owner is authorized to use.
