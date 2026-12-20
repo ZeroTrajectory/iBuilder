@@ -19,7 +19,7 @@ The first scope is M1 + iPadOS 18.x. Broader devices and older OS versions are o
 - The app project's deployment target in `ios-app/project.yml` is currently iOS 17.0. This does not mean the game engine supports iOS 17/18.
 - `ios-app/HyperCore/App/DeviceCompat.swift` sets `requiredOS = 26` and checks `MTLGPUFamilyMetal4`.
 - That file documents the bundled engine host as having an iOS 26 minimum OS load command. Lowering the Swift app's deployment target alone therefore cannot make the host load on iPadOS 18.
-- Current build documentation asks for macOS + Xcode 27, Rust, .NET 9, CMake, XcodeGen, ldid and Python 3. The documented GitHub Actions macOS runner/Xcode 26.6 is not sufficient for the current app build.
+- Current build documentation asks for macOS + Xcode 27, Rust, .NET 9, CMake, XcodeGen, ldid and Python 3. GitHub's Xcode 27 Apple-silicon runner is now generally available; this branch pins `.github/workflows/build-ipa.yml` to `runs-on: xcode-27` and updates `docs/BUILDING.md` accordingly. This removes the old Xcode 26.6 CI limitation for the app build, but the workflow still fetches the prebuilt host from `sidestore/engine-inputs.env` and does not rebuild the NVN engine.
 
 ## Confirmed engine blockers
 
