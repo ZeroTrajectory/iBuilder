@@ -149,6 +149,8 @@ The branch now also contains `engine-patches-next/base/0303-nvn-metal3-gpu-addre
 
 The patch adds `t_nvn_mtl3_spans.c` and a no-game-data Makefile target. The test was compiled with Clang using `-std=c11 -O2 -Wall -Wextra -Werror` and passed **674 checks, 0 failures**, covering empty tables, exact boundaries, gaps, out-of-order insertion, adjacency, overlap rejection, invalid ranges, removal/reuse, dynamic growth and lookup over 257 intervals. The new target is also included in `scripts/build-host.sh`'s `HOST_TESTS=1` self-test loop.
 
+Before using this as the production resolver, the M3 integration must audit whether iBuilder can create overlapping GPU-address ranges or multiple buffer wrappers over aliased storage. This helper deliberately rejects overlap instead of guessing which buffer should win; any real aliasing case must be modelled and tested explicitly.
+
 **Scope limit:** this is the data structure for a future `m3_buf_add / m3_buf_del / m3_buf_at` adapter; it is not yet connected to iBuilder's `res_add_at / res_remove`, and no current `nvn_mtl.m` call site uses it. It does not create a Metal queue, encode a draw, or enable Metal 3 gameplay. Its purpose is to make the address-resolution primitive independently testable before it is placed under the residency lock.
 
 ## Direct-submit function mapping against the pinned engine
