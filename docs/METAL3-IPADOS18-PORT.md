@@ -78,6 +78,14 @@ This implementation is a strong functional reference, but it cannot safely be dr
 
 The next implementation step is to line up the reference backend with the exact iBuilder base, identify the corresponding NVN functions and their changed signatures, and rebase the backend in small tested batches. Copying the reference's whole `gfx/nvn/mtl` directory or simply lowering `minos` would be unsafe.
 
+A structural comparison confirms why this is a rebase, not a file copy:
+
+- At the exact iBuilder next-base revision `c0c465fae981cc9b35f61e4042525d8ab8767568`, upstream `dm/gfx/nvn/nvn_mtl.m` is a 35,761-line, approximately 2.9 MB translation unit with 510 textual `MTL4` references. The corresponding NVN directory has no `core/` backend split.
+- The reference project has a small `gfx/nvn/nvn_mtl.m` aggregator, a separate `gfx/nvn/nvn_backend.h`, and 24 files under `gfx/nvn/core/`. Its own history records the replay/backend interface extraction as a separate refactor (commit `722c33f687fe599396ddfe06fbccc31d7e1702f0`, 2026-10-23), before later Metal 3 backend work.
+- The reference's Metal 3 work is therefore entangled with both backend-specific adapters and a wider execution-core reorganization. A safe port must distinguish those two changes. The first implementation batch should map the reference's backend callbacks and M3-specific branches to the still-monolithic iBuilder base; the core split should be imported only if an independent test proves it is needed.
+
+This source comparison is based on the public nxnative and manosaba-mobile trees; it has not yet been compiled against iBuilder's engine inputs.
+
 ## Porting strategy
 
 Implement a real backend boundary in the engine and keep the existing Metal 4 implementation intact:
