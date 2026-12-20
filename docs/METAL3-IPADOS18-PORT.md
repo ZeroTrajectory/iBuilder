@@ -375,3 +375,29 @@ The actual gap is narrower and more useful to target:
 - The correct next engineering task is a function-level diff of the pinned and newer `nvn_mtl.m` around `vrun_set`, `gmem_map`, `pool_find_ex_pc`, `vspan_reclaim_covered_locked`, `g_vbuf/g_vtex`, and the generation counters. Only missing deltas should become patches.
 
 This correction supersedes the earlier statement that the pinned baseline needs the basic `REACH_SPAN` mechanism implemented from scratch. Patch 0308 remains a standalone algorithm exercise and is not required to replace the existing runtime resolver. No runtime code was changed by this audit.
+
+
+## Twelfth implementation step: pinned-vs-current sparse range-index delta
+
+Compared the full `dm/gfx/nvn/nvn_mtl.m` at pinned `c0c465fae981cc9b35f61e4042525d8ab8767568` and current reference `6a17448743fbdac36297cd3f3c8eb43f6e0027d2`. This pass narrows the actual delta further:
+
+### Already present in the pinned baseline
+
+- `gmem_map()` already skips a virtual sparse segment when it has no non-texture lookups, no live `NVNbuffer`, no non-buffer touch, and an overlapping live block-linear texture.
+- `vspan_reclaim_covered_locked()` already exists and reclaims covered resident base segments only when they have no other or texture reads.
+- `g_vbuf`, `g_vtex`, `g_vtouch`, the range-table identity map, and generation invalidation already exist.
+- `vrange_overlaps()` and `vrange_find_max()` already use a sorted interval index with a prefix maximum-high-water mark, rebuilt when dirty.
+- The pinned source already has the sparse segment resolver and overlap invalidation recorded above.
+
+### Concrete newer changes found
+
+1. **4 MiB cell-indexed virtual range tables.** The newer source replaces the pinned range-table sorted-index rebuild with a cell hash index. `VRANGE_SHIFT = 22` means 4 MiB cells; ranges spanning more than `VRANGE_LARGE_CELLS = 64` cells (256 MiB) are stored in a separate `large` list. Ordinary ranges are inserted into each intersected cell. Point lookup scans one cell plus the large list; overlap/drop operations scan only relevant cells (or the large list). This is an auxiliary index optimization, not a change to the guest sparse pool's segment size.
+2. **Range-table deletion bookkeeping.** The cell index removes a key from each affected cell and deletes empty cells; replacement removes the old indexed range before inserting the new one. This must be ported as a unit with the map and large-range list, not as a stand-alone lookup shortcut.
+3. **Texture exclusion generalized safely.** The pinned `gmem_map` exclusion is specifically virtual sparse segments with overlapping block-linear textures. Newer `pool_vtex_skippable_locked` also allows a whole ordinary non-big pool to be skipped when live block-linear texture ranges cover the entire pool, while rejecting `REACH_SPAN`, partial coverage, big-pool chunks, live NVNbuffer overlap, non-texture GPU touches, or other reads.
+4. **Skip-wakeup lookup narrowed.** Newer `vseg_clear_skip_locked` uses the sorted pool index to visit only base entries intersecting the newly registered range and optionally preserves entries still covered by a live block-linear texture. The pinned version scans all pool entries and clears every overlapping skip.
+
+### Porting decision
+
+The next implementation unit should be the **4 MiB cell-indexed `vrange_tab`**, including insert/replace/delete/drop-pool/drop-range/overlap/point-lookup/coverage and >256 MiB fallback behavior. It is a self-contained C data-structure candidate, but its production integration must preserve the Objective-C file's `g_mu` / buffer-pool locking rules and generation updates. Before adopting it, add differential tests that run the old sorted-index implementation and the new cell-index implementation against the same randomized operation sequence, then compare every query result. Also test exact cell boundaries, a range crossing 4 MiB, the 64/65-cell threshold, overflow/end-exclusive cases, and deletion of the last entry in a cell.
+
+No runtime code was changed in this audit. In particular, no new sparse segment size, GPU mapping behavior, or Metal Buffer lifetime rule is inferred from the 4 MiB index cell.
