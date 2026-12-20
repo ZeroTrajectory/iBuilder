@@ -148,7 +148,7 @@ new file mode 100644
 index 0000000..0000000
 --- /dev/null
 +++ b/dm/gfx/tests/t_nvn_mtl3_spans.c
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,95 @@
 +#include <inttypes.h>
 +#include <stdio.h>
 +#include <stdlib.h>
@@ -251,7 +251,7 @@ index c0604b5..c0604b5 100644
 @@ -5 +5 @@
 -ifneq ($(filter-out clean t_gpuarchiver check_t_gpuarchiver t_nvn_be check_t_nvn_be t_yaz0 check_t_yaz0 t_yaz0_asan yaz0-asan,$(or $(MAKECMDGOALS),t_nvn)),)
 +ifneq ($(filter-out clean t_gpuarchiver check_t_gpuarchiver t_nvn_be check_t_nvn_be t_nvn_mtl3_spans check_t_nvn_mtl3_spans t_yaz0 check_t_yaz0 t_yaz0_asan yaz0-asan,$(or $(MAKECMDGOALS),t_nvn)),)
-@@ -1428,6 +1428,9 @@
+@@ -1428,2 +1428,5 @@
  t_nvn_be: t_nvn_be.c ../nvn/nvn_be.h
  	clang -O2 -g -Wall -Wextra -Werror -o $@ t_nvn_be.c
 +
