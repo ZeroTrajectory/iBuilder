@@ -114,6 +114,10 @@ A structural comparison confirms why this is a rebase, not a file copy:
 
 This source comparison is based on the public nxnative and manosaba-mobile trees; it has not yet been compiled against iBuilder's engine inputs.
 
+## Detailed API mapping
+
+The line-by-line migration matrix is maintained separately in [METAL3-API-MAP.md](METAL3-API-MAP.md). It compares the pinned nxnative `c0c465fa` source against the D2R Mobile M3 path and marks the unresolved sparse-texture and mesh/task paths explicitly. Use that matrix as the implementation checklist; it is a source audit, not a claim that those changes have been coded or built.
+
 ## Porting strategy
 
 Implement a real backend boundary in the engine and keep the existing Metal 4 implementation intact:
