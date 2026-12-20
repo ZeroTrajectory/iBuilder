@@ -308,3 +308,23 @@ A follow-up correction tightened removal validation: removal entries must have a
 ### Patch-format verification follow-up
 
 During review, the first 0307 artifact had incorrect unified-diff hunk counts. These have now been corrected, and a structural pass confirmed that all three hunk headers' declared old/new line counts match the actual context/addition/removal lines. The test's final diagnostic format string was also normalized to a single C newline escape. This checks patch-file structure only; it does not replace applying the patch to the pinned engine tree or compiling/running the C test.
+
+
+## Upstream sparse-memory architecture review (December 2026)
+
+A fresh review of the current `seedds/nxnative` memory reference and `dm/gfx/nvn/nvn_mtl.m` shows that the earlier address-span-table plan is not sufficient as the primary pool resolver. The upstream implementation has evolved beyond the pinned baseline used by this port.
+
+Important upstream mechanisms that must be accounted for before writing a lifecycle patch:
+
+1. **Sparse virtual-pool segmentation:** virtual runs are segmented at absolute 4 MiB boundaries (`VRUN_SEG` / `VSEG_SIZE`). A mapping update must touch only affected segments and preserve neighboring mappings. A single flat interval insertion/removal API does not implement this behavior.
+2. **Cross-segment reach:** `REACH_SPAN` buffers provide a contiguous Metal view for a lookup crossing segment boundaries. These entries are invalidated when overlapping sparse mappings are removed or replaced. They are separate from ordinary one-span lookup.
+3. **Live NVNbuffer bounds:** `nvnBufferInitialize` / `nvnBufferFinalize` maintain guest buffer extents so an otherwise unknown-length GPU address lookup can be bounded to a live buffer rather than promoting or wiring an entire large pool. The newer upstream code uses a separate range index/generation for this.
+4. **Lazy materialization:** ordinary and physical pool buffers are created only when residency or a direct lookup needs them, not unconditionally at pool publication.
+5. **Fence-correct retirement:** removing a buffer from the live pool table and dropping the strong `g_keep` reference is not sufficient. The buffer is transferred to a deferred-release path whose fence accounts for an open submission and commits even when the game stops submitting. This path has subtle ordering requirements.
+6. **Texture-aware sparse residency:** virtual-pool segments used only by block-linear textures can be excluded from zero-copy `gmem_map` materialization, while linear/target-buffer textures and live NVNbuffers re-admit the relevant segments.
+
+The current upstream source also shows that `pool_new_put` publishes ordinary pool entries with `buf == nil`, while `pool_materialize` creates and stores the Metal buffer under `g_mu`; `pool_take_out` removes entries and moves buffers into a `gone` collection; and `big_lookup` may replace a short chunk with a longer chunk and retire the old one. These details reinforce that registration must be coupled to the authoritative pool table, not to the residency audit in host patch 0015.
+
+**Porting decision:** do not wire `nvn_mtl3_spans` directly into the six lifecycle functions as if it were the complete resolver. Keep it as a tested primitive / optional consistency index. The next real runtime patch must first identify the exact pinned-baseline equivalents for: 4 MiB sparse segmentation, cross-segment reach objects, NVNbuffer range tracking, lazy pool materialization, and fence-safe retirement. The current upstream implementation is a design reference, not a drop-in patch: it is newer than the pinned `c0c465f` source and includes changes that must be reconciled with iBuilder's Metal 3 backend.
+
+No runtime code was changed in this review. This avoids introducing a superficially plausible but incorrect pool hook that could return stale GPU addresses or release a buffer while a command is still using it.
