@@ -1,0 +1,259 @@
+diff --git a/dm/gfx/nvn/nvn_mtl3_spans.h b/dm/gfx/nvn/nvn_mtl3_spans.h
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/dm/gfx/nvn/nvn_mtl3_spans.h
+@@ -0,0 +1,139 @@
++// Portable GPU-address interval index for the Metal 3 NVN compatibility path.
++// Callers serialize mutations and lookups (the NVN residency lock in production).
++#pragma once
++
++#include <stddef.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <string.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++typedef struct nvn_mtl3_span {
++    uint64_t lo;
++    uint64_t hi;       // exclusive
++    uintptr_t token;   // non-owning resource identity (an MTLBuffer pointer in production)
++} nvn_mtl3_span;
++
++typedef struct nvn_mtl3_span_table {
++    nvn_mtl3_span *items;
++    size_t count;
++    size_t capacity;
++} nvn_mtl3_span_table;
++
++typedef enum nvn_mtl3_span_result {
++    NVN_MTL3_SPAN_OK = 0,
++    NVN_MTL3_SPAN_INVALID = 1,
++    NVN_MTL3_SPAN_OVERLAP = 2,
++    NVN_MTL3_SPAN_NOMEM = 3,
++    NVN_MTL3_SPAN_NOT_FOUND = 4
++} nvn_mtl3_span_result;
++
++static inline void nvn_mtl3_spans_init(nvn_mtl3_span_table *table) {
++    if (table) {
++        table->items = NULL;
++        table->count = 0;
++        table->capacity = 0;
++    }
++}
++
++static inline void nvn_mtl3_spans_destroy(nvn_mtl3_span_table *table) {
++    if (!table) return;
++    free(table->items);
++    nvn_mtl3_spans_init(table);
++}
++
++// Return the first span whose base is >= address.
++static inline size_t nvn_mtl3_spans_lower_bound(const nvn_mtl3_span_table *table,
++                                                 uint64_t address) {
++    size_t lo = 0, hi = table ? table->count : 0;
++    while (lo < hi) {
++        size_t mid = lo + (hi - lo) / 2;
++        if (table->items[mid].lo < address) lo = mid + 1;
++        else hi = mid;
++    }
++    return lo;
++}
++
++// Insert a non-empty, non-overlapping [base, base + length) range.
++// Adjacent ranges are valid. token must be non-zero and unique in the table.
++static inline nvn_mtl3_span_result nvn_mtl3_spans_add(nvn_mtl3_span_table *table,
++                                                      uint64_t base,
++                                                      uint64_t length,
++                                                      uintptr_t token) {
++    if (!table || !token || !length || base > UINT64_MAX - length)
++        return NVN_MTL3_SPAN_INVALID;
++
++    const uint64_t end = base + length;
++    const size_t at = nvn_mtl3_spans_lower_bound(table, base);
++    if ((at > 0 && table->items[at - 1].hi > base) ||
++        (at < table->count && end > table->items[at].lo))
++        return NVN_MTL3_SPAN_OVERLAP;
++
++    for (size_t i = 0; i < table->count; ++i)
++        if (table->items[i].token == token) return NVN_MTL3_SPAN_INVALID;
++
++    if (table->count == table->capacity) {
++        size_t next = table->capacity ? table->capacity * 2 : 16;
++        if (next < table->capacity || next > SIZE_MAX / sizeof(*table->items))
++            return NVN_MTL3_SPAN_NOMEM;
++        void *grown = realloc(table->items, next * sizeof(*table->items));
++        if (!grown) return NVN_MTL3_SPAN_NOMEM;
++        table->items = (nvn_mtl3_span *)grown;
++        table->capacity = next;
++    }
++
++    memmove(table->items + at + 1, table->items + at,
++            (table->count - at) * sizeof(*table->items));
++    table->items[at] = (nvn_mtl3_span){base, end, token};
++    table->count++;
++    return NVN_MTL3_SPAN_OK;
++}
++
++// Remove the exact (base, token) pair. Requiring both prevents a stale release
++// from deleting a different resource that happens to reuse a GPU address.
++static inline nvn_mtl3_span_result nvn_mtl3_spans_remove(nvn_mtl3_span_table *table,
++                                                          uint64_t base,
++                                                          uintptr_t token) {
++    if (!table || !token) return NVN_MTL3_SPAN_INVALID;
++    size_t at = nvn_mtl3_spans_lower_bound(table, base);
++    while (at < table->count && table->items[at].lo == base) {
++        if (table->items[at].token == token) {
++            memmove(table->items + at, table->items + at + 1,
++                    (table->count - at - 1) * sizeof(*table->items));
++            table->count--;
++            return NVN_MTL3_SPAN_OK;
++        }
++        at++;
++    }
++    return NVN_MTL3_SPAN_NOT_FOUND;
++}
++
++// Resolve an address to a token and byte offset. Ranges are half-open.
++static inline int nvn_mtl3_spans_find(const nvn_mtl3_span_table *table,
++                                      uint64_t address,
++                                      uintptr_t *token_out,
++                                      uint64_t *offset_out) {
++    if (token_out) *token_out = 0;
++    if (offset_out) *offset_out = 0;
++    if (!table || !table->count) return 0;
++
++    size_t lo = 0, hi = table->count;
++    while (lo < hi) {
++        size_t mid = lo + (hi - lo) / 2;
++        if (table->items[mid].lo <= address) lo = mid + 1;
++        else hi = mid;
++    }
++    if (!lo) return 0;
++    const nvn_mtl3_span *span = &table->items[lo - 1];
++    if (address >= span->hi) return 0;
++    if (token_out) *token_out = span->token;
++    if (offset_out) *offset_out = address - span->lo;
++    return 1;
++}
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/dm/gfx/tests/t_nvn_mtl3_spans.c b/dm/gfx/tests/t_nvn_mtl3_spans.c
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/dm/gfx/tests/t_nvn_mtl3_spans.c
+@@ -0,0 +1,90 @@
++#include <inttypes.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include "../nvn/nvn_mtl3_spans.h"
++
++static unsigned checks, failures;
++#define CHECK(expr, label) do { \
++    checks++; \
++    if (!(expr)) { failures++; fprintf(stderr, "FAIL %s (line %d)\n", label, __LINE__); } \
++} while (0)
++
++static void test_empty_and_bounds(void) {
++    nvn_mtl3_span_table t; nvn_mtl3_spans_init(&t);
++    uintptr_t token = 99; uint64_t off = 99;
++    CHECK(!nvn_mtl3_spans_find(&t, 0, &token, &off), "empty table misses");
++    CHECK(token == 0 && off == 0, "miss clears outputs");
++    CHECK(nvn_mtl3_spans_add(&t, 0x1000, 0x100, 1) == NVN_MTL3_SPAN_OK, "insert one interval");
++    CHECK(nvn_mtl3_spans_find(&t, 0x1000, &token, &off) && token == 1 && off == 0, "base resolves");
++    CHECK(nvn_mtl3_spans_find(&t, 0x10ff, &token, &off) && token == 1 && off == 0xff, "last byte resolves");
++    CHECK(!nvn_mtl3_spans_find(&t, 0x1100, &token, &off), "end is exclusive");
++    CHECK(!nvn_mtl3_spans_find(&t, 0x0fff, &token, &off), "before base misses");
++    CHECK(!nvn_mtl3_spans_find(&t, UINT64_MAX, &token, &off), "maximum address misses without wraparound");
++    nvn_mtl3_spans_destroy(&t);
++}
++
++static void test_order_gaps_and_adjacency(void) {
++    nvn_mtl3_span_table t; nvn_mtl3_spans_init(&t);
++    CHECK(nvn_mtl3_spans_add(&t, 0x3000, 0x100, 3) == NVN_MTL3_SPAN_OK, "insert high interval first");
++    CHECK(nvn_mtl3_spans_add(&t, 0x1000, 0x100, 1) == NVN_MTL3_SPAN_OK, "insert low interval out of order");
++    CHECK(nvn_mtl3_spans_add(&t, 0x1100, 0x100, 2) == NVN_MTL3_SPAN_OK, "adjacent range accepted");
++    CHECK(t.count == 3 && t.items[0].lo == 0x1000 && t.items[1].lo == 0x1100 && t.items[2].lo == 0x3000,
++          "intervals remain sorted");
++    uintptr_t token = 0; uint64_t off = 0;
++    CHECK(nvn_mtl3_spans_find(&t, 0x11a5, &token, &off) && token == 2 && off == 0xa5,
++          "second adjacent interval resolves");
++    CHECK(!nvn_mtl3_spans_find(&t, 0x2000, &token, &off), "gap misses");
++    nvn_mtl3_spans_destroy(&t);
++}
++
++static void test_overlap_and_invalid(void) {
++    nvn_mtl3_span_table t; nvn_mtl3_spans_init(&t);
++    CHECK(nvn_mtl3_spans_add(&t, 0x2000, 0x100, 2) == NVN_MTL3_SPAN_OK, "seed interval");
++    CHECK(nvn_mtl3_spans_add(&t, 0x1f00, 0x200, 1) == NVN_MTL3_SPAN_OVERLAP, "overlap next interval rejected");
++    CHECK(nvn_mtl3_spans_add(&t, 0x2080, 0x100, 3) == NVN_MTL3_SPAN_OVERLAP, "overlap previous interval rejected");
++    CHECK(nvn_mtl3_spans_add(&t, 0x2000, 0x10, 4) == NVN_MTL3_SPAN_OVERLAP, "duplicate base rejected");
++    CHECK(nvn_mtl3_spans_add(&t, 0x4000, 0, 4) == NVN_MTL3_SPAN_INVALID, "zero length rejected");
++    CHECK(nvn_mtl3_spans_add(&t, 0x4000, 0x10, 0) == NVN_MTL3_SPAN_INVALID, "zero token rejected");
++    CHECK(nvn_mtl3_spans_add(&t, UINT64_MAX - 3, 8, 5) == NVN_MTL3_SPAN_INVALID, "address overflow rejected");
++    CHECK(nvn_mtl3_spans_add(&t, 0x5000, 0x10, 2) == NVN_MTL3_SPAN_INVALID, "duplicate token rejected");
++    nvn_mtl3_spans_destroy(&t);
++}
++
++static void test_remove_and_reuse(void) {
++    nvn_mtl3_span_table t; nvn_mtl3_spans_init(&t);
++    CHECK(nvn_mtl3_spans_add(&t, 0x8000, 0x100, 8) == NVN_MTL3_SPAN_OK, "insert for removal");
++    CHECK(nvn_mtl3_spans_remove(&t, 0x8000, 9) == NVN_MTL3_SPAN_NOT_FOUND, "wrong token cannot remove");
++    CHECK(nvn_mtl3_spans_remove(&t, 0x8001, 8) == NVN_MTL3_SPAN_NOT_FOUND, "wrong base cannot remove");
++    CHECK(nvn_mtl3_spans_remove(&t, 0x8000, 8) == NVN_MTL3_SPAN_OK, "exact pair removes");
++    CHECK(!nvn_mtl3_spans_find(&t, 0x8000, NULL, NULL), "removed range no longer resolves");
++    CHECK(nvn_mtl3_spans_add(&t, 0x8000, 0x100, 9) == NVN_MTL3_SPAN_OK, "base can be reused by new token");
++    nvn_mtl3_spans_destroy(&t);
++}
++
++static void test_growth_and_binary_search(void) {
++    nvn_mtl3_span_table t; nvn_mtl3_spans_init(&t);
++    for (uintptr_t i = 257; i > 0; --i) {
++        uint64_t base = 0x100000 + (uint64_t)(i - 1) * 0x200;
++        CHECK(nvn_mtl3_spans_add(&t, base, 0x100, i) == NVN_MTL3_SPAN_OK, "reverse insert across growth");
++    }
++    CHECK(t.count == 257 && t.capacity >= 257, "dynamic storage grew");
++    for (uintptr_t i = 1; i <= 257; ++i) {
++        uint64_t address = 0x100000 + (uint64_t)(i - 1) * 0x200 + 0x7b;
++        uintptr_t token = 0; uint64_t offset = 0;
++        CHECK(nvn_mtl3_spans_find(&t, address, &token, &offset) && token == i && offset == 0x7b,
++              "binary search finds every inserted interval");
++    }
++    for (uintptr_t i = 1; i <= 257; i += 2) {
++        uint64_t base = 0x100000 + (uint64_t)(i - 1) * 0x200;
++        CHECK(nvn_mtl3_spans_remove(&t, base, i) == NVN_MTL3_SPAN_OK, "remove from grown table");
++    }
++    CHECK(t.count == 128, "count after sparse removals");
++    nvn_mtl3_spans_destroy(&t);
++    CHECK(t.items == NULL && t.count == 0 && t.capacity == 0, "destroy resets table");
++}
++
++int main(void) {
++    test_empty_and_bounds();
++    test_order_gaps_and_adjacency();
++    test_overlap_and_invalid();
++    test_remove_and_reuse();
++    test_growth_and_binary_search();
++    printf("%s t_nvn_mtl3_spans: %u checks, %u failures\n",
++           failures ? "FAIL" : "PASS", checks, failures);
++    return failures ? EXIT_FAILURE : EXIT_SUCCESS;
++}
+diff --git a/dm/gfx/tests/Makefile b/dm/gfx/tests/Makefile
+index c0604b5..c0604b5 100644
+--- a/dm/gfx/tests/Makefile
++++ b/dm/gfx/tests/Makefile
+@@ -5 +5 @@
+-ifneq ($(filter-out clean t_gpuarchiver check_t_gpuarchiver t_nvn_be check_t_nvn_be t_yaz0 check_t_yaz0 t_yaz0_asan yaz0-asan,$(or $(MAKECMDGOALS),t_nvn)),)
++ifneq ($(filter-out clean t_gpuarchiver check_t_gpuarchiver t_nvn_be check_t_nvn_be t_nvn_mtl3_spans check_t_nvn_mtl3_spans t_yaz0 check_t_yaz0 t_yaz0_asan yaz0-asan,$(or $(MAKECMDGOALS),t_nvn)),)
+@@ -1428,6 +1428,9 @@
+ t_nvn_be: t_nvn_be.c ../nvn/nvn_be.h
+ 	clang -O2 -g -Wall -Wextra -Werror -o $@ t_nvn_be.c
++
++t_nvn_mtl3_spans: t_nvn_mtl3_spans.c ../nvn/nvn_mtl3_spans.h
++	clang -O2 -g -Wall -Wextra -Werror -o $@ t_nvn_mtl3_spans.c
