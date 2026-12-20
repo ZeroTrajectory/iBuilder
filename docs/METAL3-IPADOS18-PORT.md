@@ -223,3 +223,26 @@ A build is not considered Metal 3-compatible merely because it installs or opens
 - Do not fake compatibility by changing only `requiredOS`, `minos`, or a GPU-family check.
 - Do not package or label an IPA as compatible until the acceptance criteria above are met.
 - Games, keys and firmware are not part of this repository change; use only dumps and keys the device owner is authorized to use.
+
+
+## Fifth source audit: guest-pool lookup is not the Metal-VA resolver
+
+A source-level comparison against the pinned iBuilder NVN file (c0c465fa) and the MIT-licensed iceorange-dev/manosaba-mobile M3 path clarifies where the reverse lookup belongs.
+
+- iBuilder's existing mtl_addr(addr, len, ...) and mtl_gpu_addr(addr, len, ...) start from a **guest / CPU virtual address**. They locate an NVN memory pool and return its MTLBuffer, byte offset and (for the latter) the corresponding Metal GPU address. They are not a reverse lookup from a Metal GPU address to a buffer.
+- Metal 4 argument tables accept raw GPU addresses directly. The M3 reference path replaces those calls at the encoder boundary: vertex / fragment and compute bindings resolve a Metal GPU address to MTLBuffer + offset, then call classic setVertexBuffer, setFragmentBuffer or setBuffer. Indexed draw similarly resolves the index-buffer address before calling the classic indexed-draw API.
+- Therefore the new span index is the right *shape* for a Metal-VA reverse resolver, but the current res_add_at / res_remove audit is not a sufficient authoritative registry. It follows residency registration; the resolver must follow the lifetime of every addressable MTLBuffer, including NVN pool buffers and internal buffers, and must preserve the engine's deferred-retirement rules.
+- The current find_range helper can validate a complete byte range, but it does not yet retain an Objective-C object, protect it from concurrent retirement, or declare it resident with classic encoder useResource calls. Those are separate responsibilities and must not be hidden inside the interval lookup.
+
+### Binding migration inventory
+
+| M4 operation family | M3 conversion requirement |
+|---|---|
+| Vertex / fragment argument-table address | Resolve GPU VA to buffer + offset; bind to the correct classic stage slot |
+| Vertex stream address | Same resolver; preserve stream offset / stride semantics |
+| Compute argument-table address | Resolve and call classic compute setBuffer:offset:atIndex: |
+| Indexed draw index address | Resolve the index range and pass buffer + offset to classic indexed draw |
+| Indirect draw argument address | Resolve and bind the indirect argument buffer using the matching classic overload |
+| Copy / upload / readback | Use classic blit encoders and retain source / destination buffers until completion |
+
+The reference implementation is a migration guide, not a drop-in patch: iBuilder's pinned NVN file is much larger and contains additional sparse-pool, aliasing, upload, write-back and resource-retirement behavior. No reference code has been copied into the shipping path in this step. The next source patch should first establish a registry whose add/remove hooks cover the actual buffer-creation and retirement paths, then wire the resolver into the encoder wrappers. Do not enable an M3 backend selector before that coverage is complete.
