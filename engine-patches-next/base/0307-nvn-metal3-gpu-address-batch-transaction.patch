@@ -1,0 +1,120 @@
+diff --git a/dm/gfx/nvn/nvn_mtl3_spans.h b/dm/gfx/nvn/nvn_mtl3_spans.h
+--- a/dm/gfx/nvn/nvn_mtl3_spans.h
++++ b/dm/gfx/nvn/nvn_mtl3_spans.h
+@@ -196,6 +196,72 @@ static inline nvn_mtl3_span_result nvn_mtl3_spans_replace(
+     return NVN_MTL3_SPAN_OK;
+ }
+ 
++typedef struct nvn_mtl3_span_change {
++    uint64_t base;
++    uint64_t length;
++    uintptr_t token;
++} nvn_mtl3_span_change;
++
++// Apply a set of exact removals followed by a set of additions atomically.
++// The live table is swapped only if every operation succeeds. This supports
++// sparse pool run replacement where multiple old physical spans are retired
++// and multiple new spans are published under the caller's pool lock.
++static inline nvn_mtl3_span_result nvn_mtl3_spans_apply(
++        nvn_mtl3_span_table *table,
++        const nvn_mtl3_span_change *removals, size_t removal_count,
++        const nvn_mtl3_span_change *additions, size_t addition_count) {
++    if (!table || (removal_count && !removals) ||
++        (addition_count && !additions))
++        return NVN_MTL3_SPAN_INVALID;
++
++    nvn_mtl3_span_table next;
++    nvn_mtl3_spans_init(&next);
++    if (table->count) {
++        if (table->count > SIZE_MAX / sizeof(*next.items))
++            return NVN_MTL3_SPAN_NOMEM;
++        next.items = malloc(table->count * sizeof(*next.items));
++        if (!next.items) return NVN_MTL3_SPAN_NOMEM;
++        memcpy(next.items, table->items, table->count * sizeof(*next.items));
++        next.count = next.capacity = table->count;
++    }
++
++    nvn_mtl3_span_result result = NVN_MTL3_SPAN_OK;
++    for (size_t i = 0; i < removal_count; ++i) {
++        if (!removals[i].token || removals[i].length) {
++            // Removal identity is (base, token); length is intentionally unused.
++            if (!removals[i].token) result = NVN_MTL3_SPAN_INVALID;
++        } else {
++            result = NVN_MTL3_SPAN_INVALID;
++        }
++        if (result != NVN_MTL3_SPAN_OK) break;
++        result = nvn_mtl3_spans_remove(&next, removals[i].base,
++                                       removals[i].token);
++        if (result != NVN_MTL3_SPAN_OK) break;
++    }
++    for (size_t i = 0; result == NVN_MTL3_SPAN_OK && i < addition_count; ++i)
++        result = nvn_mtl3_spans_add(&next, additions[i].base,
++                                    additions[i].length, additions[i].token);
++
++    if (result != NVN_MTL3_SPAN_OK) {
++        nvn_mtl3_spans_destroy(&next);
++        return result;
++    }
++    free(table->items);
++    *table = next;
++    return NVN_MTL3_SPAN_OK;
++}
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/dm/gfx/tests/t_nvn_mtl3_spans.c b/dm/gfx/tests/t_nvn_mtl3_spans.c
+--- a/dm/gfx/tests/t_nvn_mtl3_spans.c
++++ b/dm/gfx/tests/t_nvn_mtl3_spans.c
+@@ -179,6 +179,54 @@ static void test_transactional_replace(void) {
+     nvn_mtl3_spans_destroy(&t);
+ }
+ 
++static void test_batch_transaction(void) {
++    nvn_mtl3_span_table t; nvn_mtl3_spans_init(&t);
++    CHECK(nvn_mtl3_spans_add(&t, 0x1000, 0x100, 1) == NVN_MTL3_SPAN_OK,
++          "batch seed first old span");
++    CHECK(nvn_mtl3_spans_add(&t, 0x3000, 0x100, 3) == NVN_MTL3_SPAN_OK,
++          "batch seed second old span");
++    CHECK(nvn_mtl3_spans_add(&t, 0x7000, 0x100, 7) == NVN_MTL3_SPAN_OK,
++          "batch seed unrelated span");
++    const nvn_mtl3_span_change rm[] = {
++        {0x1000, 0, 1}, {0x3000, 0, 3}
++    };
++    const nvn_mtl3_span_change add[] = {
++        {0x2000, 0x180, 2}, {0x4000, 0x200, 4}
++    };
++    CHECK(nvn_mtl3_spans_apply(&t, rm, 2, add, 2) == NVN_MTL3_SPAN_OK,
++          "batch replaces two spans atomically");
++    CHECK(!nvn_mtl3_spans_find(&t, 0x1000, NULL, NULL) &&
++          !nvn_mtl3_spans_find(&t, 0x3000, NULL, NULL),
++          "both old spans removed");
++    uintptr_t token = 0; uint64_t offset = 0;
++    CHECK(nvn_mtl3_spans_find_range(&t, 0x4170, 0x10, &token, &offset) &&
++          token == 4 && offset == 0x170, "second new span resolves");
++    CHECK(nvn_mtl3_spans_find(&t, 0x7000, &token, &offset) && token == 7,
++          "unrelated span preserved");
++
++    const nvn_mtl3_span_change bad_add[] = {
++        {0x5000, 0x100, 5}, {0x7050, 0x100, 8}
++    };
++    size_t count = t.count;
++    CHECK(nvn_mtl3_spans_apply(&t, NULL, 0, bad_add, 2) ==
++          NVN_MTL3_SPAN_OVERLAP, "one conflicting addition rejects whole batch");
++    CHECK(t.count == count && nvn_mtl3_spans_find(&t, 0x2000, &token, &offset) &&
++          token == 2 && nvn_mtl3_spans_find(&t, 0x4000, &token, &offset) &&
++          token == 4, "failed batch leaves every live mapping unchanged");
++    const nvn_mtl3_span_change stale_rm[] = {{0x1111, 0, 1}};
++    CHECK(nvn_mtl3_spans_apply(&t, stale_rm, 1, NULL, 0) ==
++          NVN_MTL3_SPAN_NOT_FOUND, "stale removal rejects whole batch");
++    CHECK(nvn_mtl3_spans_find(&t, 0x2000, &token, &offset) && token == 2,
++          "failed stale-removal batch preserves table");
++    nvn_mtl3_spans_destroy(&t);
++}
++
+ int main(void) {
+@@ -191,6 +239,7 @@ int main(void) {
+     test_find_range_containment();
+     test_transactional_replace();
++    test_batch_transaction();
+     printf("%s t_nvn_mtl3_spans: %u checks, %u failures\\n",
