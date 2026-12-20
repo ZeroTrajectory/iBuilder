@@ -1,0 +1,89 @@
+diff --git a/dm/gfx/nvn/nvn_mtl3_spans.h b/dm/gfx/nvn/nvn_mtl3_spans.h
+--- a/dm/gfx/nvn/nvn_mtl3_spans.h
++++ b/dm/gfx/nvn/nvn_mtl3_spans.h
+@@ -160,6 +160,42 @@ static inline int nvn_mtl3_spans_find_range(const nvn_mtl3_span_table *table,
+     return 1;
+ }
+ 
++// Replace one exact live mapping as a single logical transaction. The original
++// table is unchanged if validation or allocation of the replacement fails.
++// Callers still serialize this operation with all other table access.
++static inline nvn_mtl3_span_result nvn_mtl3_spans_replace(
++        nvn_mtl3_span_table *table,
++        uint64_t old_base, uintptr_t old_token,
++        uint64_t new_base, uint64_t new_length, uintptr_t new_token) {
++    if (!table || !old_token || !new_token || !new_length ||
++        new_base > UINT64_MAX - new_length)
++        return NVN_MTL3_SPAN_INVALID;
++
++    nvn_mtl3_span_table next;
++    nvn_mtl3_spans_init(&next);
++    if (table->count) {
++        if (table->count > SIZE_MAX / sizeof(*next.items))
++            return NVN_MTL3_SPAN_NOMEM;
++        next.items = malloc(table->count * sizeof(*next.items));
++        if (!next.items) return NVN_MTL3_SPAN_NOMEM;
++        memcpy(next.items, table->items, table->count * sizeof(*next.items));
++        next.count = next.capacity = table->count;
++    }
++
++    nvn_mtl3_span_result result =
++        nvn_mtl3_spans_remove(&next, old_base, old_token);
++    if (result == NVN_MTL3_SPAN_OK)
++        result = nvn_mtl3_spans_add(&next, new_base, new_length, new_token);
++    if (result != NVN_MTL3_SPAN_OK) {
++        nvn_mtl3_spans_destroy(&next);
++        return result;
++    }
++
++    free(table->items);
++    *table = next;
++    return NVN_MTL3_SPAN_OK;
++}
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/dm/gfx/tests/t_nvn_mtl3_spans.c b/dm/gfx/tests/t_nvn_mtl3_spans.c
+--- a/dm/gfx/tests/t_nvn_mtl3_spans.c
++++ b/dm/gfx/tests/t_nvn_mtl3_spans.c
+@@ -137,6 +137,47 @@ static void test_find_range_containment(void) {
+     nvn_mtl3_spans_destroy(&t);
+ }
+ 
++static void test_transactional_replace(void) {
++    nvn_mtl3_span_table t; nvn_mtl3_spans_init(&t);
++    CHECK(nvn_mtl3_spans_add(&t, 0x1000, 0x100, 1) == NVN_MTL3_SPAN_OK,
++          "seed mapping for replacement");
++    CHECK(nvn_mtl3_spans_add(&t, 0x3000, 0x100, 3) == NVN_MTL3_SPAN_OK,
++          "keep unrelated mapping");
++    CHECK(nvn_mtl3_spans_replace(&t, 0x1000, 1, 0x2000, 0x200, 2) == NVN_MTL3_SPAN_OK,
++          "replace old chunk with longer new chunk");
++    uintptr_t token = 0; uint64_t offset = 0;
++    CHECK(!nvn_mtl3_spans_find(&t, 0x1000, &token, &offset),
++          "old chunk no longer resolves");
++    CHECK(nvn_mtl3_spans_find_range(&t, 0x21f0, 0x10, &token, &offset) &&
++          token == 2 && offset == 0x1f0, "new chunk resolves with correct offset");
++    CHECK(nvn_mtl3_spans_find(&t, 0x3000, &token, &offset) && token == 3,
++          "unrelated mapping survives replacement");
++
++    size_t before_count = t.count;
++    uint64_t before_base = t.items[0].lo;
++    CHECK(nvn_mtl3_spans_replace(&t, 0x2000, 2, 0x2f00, 0x200, 4) ==
++          NVN_MTL3_SPAN_OVERLAP, "overlapping replacement rejected");
++    CHECK(t.count == before_count && t.items[0].lo == before_base &&
++          nvn_mtl3_spans_find(&t, 0x2000, &token, &offset) && token == 2,
++          "failed replacement leaves original table unchanged");
++    CHECK(nvn_mtl3_spans_replace(&t, 0x2222, 2, 0x4000, 0x100, 4) ==
++          NVN_MTL3_SPAN_NOT_FOUND, "stale old identity cannot replace live mapping");
++    CHECK(nvn_mtl3_spans_find(&t, 0x2000, &token, &offset) && token == 2,
++          "stale replacement leaves current mapping intact");
++    nvn_mtl3_spans_destroy(&t);
++}
++
+ int main(void) {
+@@ -150,6 +191,7 @@ int main(void) {
+     test_distinct_gpu_ranges_for_shared_cpu_backing();
+     test_find_range_containment();
++    test_transactional_replace();
+     printf("%s t_nvn_mtl3_spans: %u checks, %u failures\n",
