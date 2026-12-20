@@ -52,6 +52,32 @@ It is **not a working Metal 3 backend** in that repository:
 
 Treat this code as a design sketch only. It may help shape adapter APIs, but it does not solve the main queue, resource-lifetime, aliasing, synchronization, sparse-texture or presentation requirements. Do not copy it into the shipping path without completing and validating those areas.
 
+## Verified Metal 3 reference implementation
+
+A substantially more complete reference has now been found: the public MIT-licensed project [iceorange-dev/manosaba-mobile](https://github.com/iceorange-dev/manosaba-mobile). It has a compile-time dual backend, rather than the incomplete compatibility sketch described above:
+
+- `gfx/nvn/mtl/mtl.h` defines `DM_NVN_M3=1` as the classic Metal backend and keeps the Metal 4 path behind the opposite branch.
+- `gfx/nvn/mtl/enc.h` and `encoders.inc` provide the Metal 3 render / compute / blit encoder adapters, ordinary per-slot buffer binding and GPU-address-to-buffer lookup.
+- `gfx/nvn/mtl/commit.inc` maps submissions to classic command buffers, completion handlers and shared-event signalling.
+- `gfx/nvn/mtl/pools.inc` uses encoder `useResource` declarations for the older API instead of relying on Metal 4 residency sets.
+- `gfx/nvn/mtl/copies.inc`, `present.inc`, `present.m` and `passgpu.m` contain the corresponding copy, presentation and counter/timestamp branches.
+- `ios/tools/project_m3.py` derives an iOS 18 project configuration and defines `DM_NVN_M3=1`; it also enables `-Werror=unguarded-availability-new` for the iOS 18 build.
+
+The reference project documents both `make -C gfx/tests run` and `make -C gfx/tests run-m3`. Its 2026-11-24 batch 198 record reports 200/200 graphics tests on both Metal 4 and Metal 3, a full host/test pass and both IPA variants built. Its iOS guide records an iPad Pro on iOS 18.5 signing and running the IPA with LCSign (2026-10-16); its development status also lists an iPad mini 7 on iOS 18.6.2. These are meaningful validation signals, not proof that every Switch game works on every iPad.
+
+**Important coverage limit:** the reference project's own README lists compute-shader dispatch as not yet verified in its game's smoke tests (the game path used for that report does not exercise compute dispatch). The backend contains a Metal 3 compute-encoder path, but this is not the same as proving arbitrary games' compute workloads. Its MIT license must be retained and the source attribution preserved if any code is reused.
+
+## Integration gap against this fork
+
+This implementation is a strong functional reference, but it cannot safely be dropped into this repository as-is:
+
+- iBuilder's current default engine base is pinned by `scripts/make-next-base.sh` to nxnative `c0c465fae981cc9b35f61e4042525d8ab8767568` plus NX2Apple `65e0076938f5d1f239f344e92358006cf0cad0b7` and the `engine-patches-next` series. This is the source tree the host build actually uses.
+- The reference project's source audit lists a much earlier nxnative snapshot (`1794a35`, 2026-11-08) and its engine has since been refactored into a different set of Metal translation units. The two trees share lineage, but no evidence yet shows that the reference's M3 changes apply cleanly to iBuilder's December 13 base.
+- iBuilder does not store the complete engine source in this repository. `scripts/build-host.sh` builds from a separate host worktree, applies the pinned engine patch series, then verifies the dylib's platform, `minos`, exported symbols and patch markers. Its current device-host check requires `minos 26.0`.
+- Therefore this port needs a **rebased Metal 3 engine patch set plus a separate iOS 18 host build/manifest/package path**. The iOS UI compatibility check must only be relaxed after that host exists and its linked APIs have been audited.
+
+The next implementation step is to line up the reference backend with the exact iBuilder base, identify the corresponding NVN functions and their changed signatures, and rebase the backend in small tested batches. Copying the reference's whole `gfx/nvn/mtl` directory or simply lowering `minos` would be unsafe.
+
 ## Porting strategy
 
 Implement a real backend boundary in the engine and keep the existing Metal 4 implementation intact:
