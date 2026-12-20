@@ -21,13 +21,21 @@ The first scope is M1 + iPadOS 18.x. Broader devices and older OS versions are o
 - That file documents the bundled engine host as having an iOS 26 minimum OS load command. Lowering the Swift app's deployment target alone therefore cannot make the host load on iPadOS 18.
 - Current build documentation asks for macOS + Xcode 27, Rust, .NET 9, CMake, XcodeGen, ldid and Python 3. GitHub's Xcode 27 Apple-silicon runner is now generally available; this branch pins `.github/workflows/build-ipa.yml` to `runs-on: xcode-27` and updates `docs/BUILDING.md` accordingly. This removes the old Xcode 26.6 CI limitation for the app build, but the workflow still fetches the prebuilt host from `sidestore/engine-inputs.env` and does not rebuild the NVN engine.
 
-## First source patch artifact
+## Source patch artifacts
 
 The branch now has a small, CPU-testable engine patch at `engine-patches-next/base/0302-nvn-metal-backend-selector.patch`. It adds a pure-C Metal 3 / Metal 4 selector, a ten-case `t_nvn_be.c` test and a no-game-data Makefile target; `scripts/build-host.sh` includes that test in its optional `HOST_TESTS=1` gate.
 
 The selector test has been compiled in this work session with Clang (`-std=c11 -O2 -Wall -Wextra -Werror`) and passed all 10 cases. The Makefile patch contexts were checked against the exact pinned nxnative `c0c465fa` source.
 
 This is the first source-code patch artifact, but it is intentionally only a selector foundation. `nvn_mtl.m` does not yet call it, no M3 queue / command-buffer / encoder path has been added, and no host or IPA has been built. Do not treat this commit as a runtime Metal 3 port.
+
+### Second source patch: GPU-address span index
+
+The branch now contains `engine-patches-next/base/0303-nvn-metal3-gpu-address-spans.patch`. It adds a portable C interval index for the Metal 3 GPU-address resolver, plus a no-game-data test target. The index resolves half-open GPU-address ranges to a resource token and byte offset; it rejects overlapping ranges, zero-length buffers, overflow and duplicate tokens, and removes resources by exact base/token identity.
+
+The new `t_nvn_mtl3_spans` test was compiled with Clang (`-std=c11 -O2 -Wall -Wextra -Werror`) and passed **674 checks, 0 failures**. The test was added to the optional `HOST_TESTS=1` self-test sequence.
+
+This is still only a portable helper. It is not yet wired into `res_add_at` / `res_remove`, the Metal renderer has no `m3_buf_at` call site, and no classic queue, command buffer or encoder has been connected. Neither source patch currently produces a runnable Metal 3 host or IPA.
 
 ## Confirmed engine blockers
 
