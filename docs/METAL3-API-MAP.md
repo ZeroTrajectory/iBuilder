@@ -159,7 +159,7 @@ Base patches `0303` and `0304` provide a CPU-testable half-open interval table a
 
 Base patch `0305-nvn-metal3-gpu-address-range-lookup.patch` adds `nvn_mtl3_spans_find_range`. Unlike the point lookup, it succeeds only when the entire requested byte range lies within one registered buffer. It rejects zero-length and overflowing queries, the exclusive end address, requests extending beyond a buffer, and requests crossing into a neighboring buffer even when the two GPU intervals are adjacent.
 
-The range test adds nine checks. This helper is still a portable lookup primitive: it is not yet wired into the live NVN draw, compute, indirect, or blit binding paths.
+The range test adds eleven checks. This helper is still a portable lookup primitive: it is not yet wired into the live NVN draw, compute, indirect, or blit binding paths.
 
 ## Direct-submit function mapping against the pinned engine
 
