@@ -94,6 +94,42 @@ The current host recipe has a specific hook for these changes: `scripts/build-ho
 
 No part of this recorder/queue/encoder source port has been committed yet. This section records the verified patch boundary; it is not a claim that the M3 backend already builds.
 
+## Correctness-first M3 path: keep deferred encoding off initially
+
+A useful simplification is verified in S2Arm's exact M3 recorder implementation. Its `rec_on()` keeps Metal 4's deferred encoder thread enabled by default, but on Metal 3 it enables that thread **only** when `DM_NVN_ENC_THREAD=1` is explicitly requested. The source comment says the older encoder and argument-table bindings need additional adaptation, so the conservative M3 default is direct encoding on the submit thread.
+
+That suggests a smaller first iBuilder source port:
+
+1. On Metal 3, make `rec_on()` default to false (with explicit opt-in deferred until the M3 recorder path is complete).
+2. Make `rec_cb_new()` return a classic `MTLCommandBuffer` from the M3 queue when the recorder is off; Metal 4 continues to return the current M4 buffer or `DmRecCB` exactly as before.
+3. Add the M3 commit adapter: wait for queued CPU uniform copies before committing, translate commit feedback into classic command-buffer completion handlers, encode the optional shared-event signal in the command buffer, and submit to the M3 queue. Keep upload-batch and present ordering explicit.
+4. Have `rec_table()` pass the M3 table object straight through; do not wrap it in the Metal 4 deferred `DmRecTable`.
+5. Implement direct classic render / compute / blit encoder wrappers in `nvn_mtl.m`, including `MTLFence` ordering, GPU-address-to-buffer-range resolution, per-stage buffer/texture/sampler bindings and resource lifetime declarations.
+
+With this direct-submit M3 mode, the existing `nvn_rec.h` M4 opcode replay switch is not invoked for M3: the M3 path does not create `DmRecCB` / `DmRecEnc` stand-ins. This avoids making the first correctness build depend on translating every recorder opcode to a classic Metal equivalent. It does **not** avoid porting the underlying rendering operations; those still need the direct M3 encoder and resource-binding branches.
+
+### Deferred-encoder opcode delta (must be addressed before M3 threading is enabled)
+
+The pinned iBuilder c0 recorder and the inspected S2Arm M3 recorder are not drop-in equivalents. The source comparison finds 15 opcode names present only in iBuilder's current recorder and 18 present only in S2Arm's M3-aware recorder.
+
+| iBuilder-only recorder operations | Meaning / M3 work still needed |
+|---|---|
+| `RO_CB_BLOCK`, `RO_Q_BLOCK`, `RO_NOTE` | Callback ordering and encode-thread progress notes. Preserve their ordering semantics when/if deferred M3 encoding is re-enabled. |
+| `RO_C_AS_BUILD`, `RO_C_AS_REFIT`, `RO_C_AS_COPY`, `RO_C_AS_SIZE` | MTL4 acceleration-structure encode operations. They need an older-API route or an explicit, tested unsupported result on M1; do not silently drop them. |
+| `RO_C_TGMEM` | Threadgroup-memory sizing. Check classic compute-encoder selector parity and include it in recorder tests. |
+| `RO_C_COPY_BT_OPT`, `RO_C_COPY_TB_OPT` | Optimized buffer/texture copy variants. Map to the right classic blit operation and preserve options, offsets, slices and regions. |
+| `RO_R_AMP`, `RO_R_CMAP`, `RO_R_DBND` | Vertex amplification, logical-to-physical attachment mapping and depth-test bounds. Establish classic API equivalents or a documented emulation / unsupported path. |
+| `RO_T_ADDR_STRIDE`, `RO_T_RESOURCE` | Metal 4 argument-table address/stride and resource-ID operations. Map them to M3's real per-stage buffer / texture / sampler bindings and validate every slot. |
+
+Conversely, S2Arm's additional `RO_M3_WAIT`, `RO_M3_UPD`, `RO_M3_MB`, `RO_M3_BUF`, `RO_M3_TEX`, `RO_M3_SMP`, `RO_CB_BLIT`, `RO_CE_BEGIN_D`, `RO_COMMIT_M3` and buffer-backed indirect-draw / dispatch operations exist to replay classic Metal calls on the optional encoder thread. They are useful reference code, but need not all be imported for the initial direct-submit M3 path.
+
+This keeps the first M3 milestone focused on correctness and gives an explicit performance trade-off: **M3 direct encoding first; M3 deferred encoding only after its extra opcode set and tests are complete.** The Metal 4 path keeps its current deferred-encoding behavior.
+
+Source evidence:
+- [iBuilder c0 recorder, `rec_on()`, M4 opcode enum and replay](https://github.com/seedds/nxnative/blob/c0c465fae981cc9b35f61e4042525d8ab8767568/dm/gfx/nvn/nvn_rec.h#L80-L110) and [replay / callback / note operations](https://github.com/seedds/nxnative/blob/c0c465fae981cc9b35f61e4042525d8ab8767568/dm/gfx/nvn/nvn_rec.h#L240-L345).
+- [S2Arm M3-specific recorder default](https://github.com/jhaizhou-ops/S2Arm/blob/8860002a02aa7c21d3e80a9193be3037e14e125d/graphics/nvn/gfx/nvn/nvn_rec.h#L105-L132).
+- [S2Arm classic command-buffer creation / commit routing](https://github.com/jhaizhou-ops/S2Arm/blob/8860002a02aa7c21d3e80a9193be3037e14e125d/graphics/nvn/gfx/nvn/nvn_rec.h#L459-L489).
+
 ## Patch routing and host-build integration
 
 The source port must be split across the repository's three patch layers. This is not interchangeable:
@@ -114,8 +150,8 @@ There is also a concrete deployment-target blocker in the current host recipe: t
 
 ## Recommended implementation order
 
-1. Port `nvn_mtl.m` and `nvn_rec.h` together: add the M3 backend switch, classic queue / command-buffer / event-fence lifecycle, and matching recorder/replay operations while retaining the Metal 4 path unchanged.
-2. Port render / compute / blit encoder wrappers and GPU-address-to-buffer binding, with tests for every binding slot and indexed draw.
+1. Port `nvn_mtl.m` and the `nvn_rec.h` direct-submit adapter together: add M3 queue / command-buffer / event-fence lifecycle and keep deferred encoding disabled on M3 initially; retain the Metal 4 recorder path unchanged.
+2. Port direct render / compute / blit encoder wrappers and GPU-address-to-buffer binding, with tests for every binding slot, indexed / indirect draws, threadgroup memory and all copy forms. Only then consider enabling M3 deferred encoding.
 3. Establish correct resource residency and synchronization on the target queue arrangement; test pool reuse, uploads, render-target aliases and present ordering.
 4. Port classic pipeline compilation and compatible shader language selection. Keep M4 pipeline archives and MetalFX off in the first M3 build.
 5. Resolve sparse NVN semantics and native mesh/task use before claiming support for games that exercise them.
