@@ -1,0 +1,40 @@
+diff --git a/dm/gfx/tests/t_nvn_mtl3_spans.c b/dm/gfx/tests/t_nvn_mtl3_spans.c
+index 0000000..0000000 100644
+--- a/dm/gfx/tests/t_nvn_mtl3_spans.c
++++ b/dm/gfx/tests/t_nvn_mtl3_spans.c
+@@ -69,13 +69,35 @@ static void test_growth_and_binary_search(void) {
+     CHECK(t.items == NULL && t.count == 0 && t.capacity == 0, "destroy resets table");
+ }
+ 
++// Guest NVN pools can overlap the same CPU pages (for example adjacent pool wrappers),
++// while Metal creates separate MTLBuffer wrappers with distinct GPU virtual addresses.
++// The resolver indexes those GPU addresses, not the CPU backing address.
++static void test_distinct_gpu_ranges_for_shared_cpu_backing(void) {
++    nvn_mtl3_span_table t; nvn_mtl3_spans_init(&t);
++    CHECK(nvn_mtl3_spans_add(&t, 0x500000, 0x4000, 101) == NVN_MTL3_SPAN_OK,
++          "first wrapper over shared CPU backing");
++    CHECK(nvn_mtl3_spans_add(&t, 0x900000, 0x4000, 102) == NVN_MTL3_SPAN_OK,
++          "second wrapper over the same CPU backing has its own GPU range");
++    uintptr_t token = 0; uint64_t offset = 0;
++    CHECK(nvn_mtl3_spans_find(&t, 0x500321, &token, &offset) &&
++          token == 101 && offset == 0x321, "first GPU address resolves to first wrapper");
++    CHECK(nvn_mtl3_spans_find(&t, 0x900321, &token, &offset) &&
++          token == 102 && offset == 0x321, "second GPU address resolves to second wrapper");
++    CHECK(nvn_mtl3_spans_remove(&t, 0x500000, 101) == NVN_MTL3_SPAN_OK,
++          "retiring first wrapper leaves the second mapping intact");
++    CHECK(nvn_mtl3_spans_find(&t, 0x900321, &token, &offset) &&
++          token == 102 && offset == 0x321, "second mapping still resolves after first retires");
++    nvn_mtl3_spans_destroy(&t);
++}
++
+ int main(void) {
+     test_empty_and_bounds();
+     test_order_gaps_and_adjacency();
+     test_overlap_and_invalid();
+     test_remove_and_reuse();
+     test_growth_and_binary_search();
++    test_distinct_gpu_ranges_for_shared_cpu_backing();
+     printf("%s t_nvn_mtl3_spans: %u checks, %u failures\n",
+            failures ? "FAIL" : "PASS", checks, failures);
+     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
+ }
