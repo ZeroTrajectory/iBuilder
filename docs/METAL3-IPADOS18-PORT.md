@@ -67,12 +67,40 @@ The reference project documents both `make -C gfx/tests run` and `make -C gfx/te
 
 **Important coverage limit:** the reference project's own README lists compute-shader dispatch as not yet verified in its game's smoke tests (the game path used for that report does not exercise compute dispatch). The backend contains a Metal 3 compute-encoder path, but this is not the same as proving arbitrary games' compute workloads. Its MIT license must be retained and the source attribution preserved if any code is reused.
 
+## Second reference: D2R Mobile's older-API path
+
+A second MIT-licensed project, [jhaizhou-ops/d2r-mobile](https://github.com/jhaizhou-ops/d2r-mobile), has an independently maintained `DM_NVN_M3=1` path and is useful for validation design:
+
+- Its current main revision inspected here is `13fe1eddf8377c59b90ee943922cf340d875abcb` (2026-12-07). `dm/gfx/nvn/nvn_mtl.m` is 6,603 lines and contains 66 `DM_NVN_M3` occurrences / 66 `MTL4` identifiers.
+- `docs/OLDER_SYSTEMS.md` describes an iOS 18.0 / macOS 15.0 older-API build using the same source and game, with `DM_IOS_M3=1` or `DM_MAC_M3=1`.
+- `dm/gfx/tests/Makefile` has `run-m3`, which copies and compiles the same graphics test sources with `-DDM_NVN_M3=1 -mmacosx-version-min=15.0`.
+- `dm/verify/accept.sh` runs a separate older-API screenshot gate after the Metal 4 gate: it builds `dmhost_m3` and checks the same page set against ground-truth screenshots. Any failure fails the acceptance run.
+- The documentation is careful about the real-device status: its iOS 18 package had only just been sent to its test group; the stated iOS 18 play-through was by a community developer on that person's own branch. Do not represent this as a completed iOS 18 validation of the repository's release package.
+
+This is a useful additional source for the classic queue / encoder / per-slot resource-binding pattern and, especially, for a dual-backend acceptance gate. It is still an older, compact NVN implementation and is not a direct patch against iBuilder's pinned engine.
+
+## Source-size and API-gap measurement
+
+The source trees are now measured at their actual revisions rather than inferred from README labels:
+
+| Source | NVN Metal source | Metal 4 identifiers | M3 switch |
+|---|---:|---:|---:|
+| D2R Mobile, main `13fe1ed` | 6,603 lines | 66 | 66 occurrences |
+| manosaba-mobile, before its backend split (parent of `722386f6`) | 10,114 lines | 92 | 93 occurrences |
+| iBuilder's pinned nxnative `c0c465fa` | 35,761 lines | 632 | none |
+
+The references are not merely older builds of the same file: iBuilder's current engine contains substantially more NVN code and additional MTL4 subsystems, including sparse texture mapping, argument-table binding, residency/aliasing management, command allocation/feedback, pipeline archives and more specialized presentation paths. The reference M3 branches demonstrate the shape of the compatibility layer, but they do not cover all those newer call sites.
+
+In a rough function-name comparison, D2R Mobile's M3-era source shares 234 function names with iBuilder's current `c0c465fa` source. This is an index for manual mapping, not evidence of API or semantic compatibility. The 234 common names must each be checked for changed signatures, state assumptions, resource lifetime and synchronization semantics before any code is ported.
+
 ## Integration gap against this fork
 
 This implementation is a strong functional reference, but it cannot safely be dropped into this repository as-is:
 
 - iBuilder's current default engine base is pinned by `scripts/make-next-base.sh` to nxnative `c0c465fae981cc9b35f61e4042525d8ab8767568` plus NX2Apple `65e0076938f5d1f239f344e92358006cf0cad0b7` and the `engine-patches-next` series. This is the source tree the host build actually uses.
-- The reference project's source audit lists a much earlier nxnative snapshot (`1794a35`, 2026-11-08) and its engine has since been refactored into a different set of Metal translation units. The two trees share lineage, but no evidence yet shows that the reference's M3 changes apply cleanly to iBuilder's December 13 base.
+- The reference project's `docs/sources.md` records nxnative `1794a35` as the last upstream revision its author had read during the November 8 source review. **That is not a verified base revision for the Metal 3 implementation.** The project's own NVN file already had `DM_NVN_M3` in its October 17 initial host commit; the project's source history does not identify an exact upstream base SHA for those lines. Treat it as an independently evolved implementation, not a patch series against `1794a35`.
+
+
 - iBuilder does not store the complete engine source in this repository. `scripts/build-host.sh` builds from a separate host worktree, applies the pinned engine patch series, then verifies the dylib's platform, `minos`, exported symbols and patch markers. Its current device-host check requires `minos 26.0`.
 - Therefore this port needs a **rebased Metal 3 engine patch set plus a separate iOS 18 host build/manifest/package path**. The iOS UI compatibility check must only be relaxed after that host exists and its linked APIs have been audited.
 
