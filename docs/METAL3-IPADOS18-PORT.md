@@ -361,3 +361,17 @@ The source-level behavior is now clear:
 **Important scope correction for patch 0308:** `nvn_mtl3_vseg_contiguous` is only a portable algorithm sketch for joining adjacent virtual base ranges. It does not implement the upstream `g_pidx` binary-search/index invariants, absolute 4 MiB segmentation, `pool_ent` semantics, real `REACH_SPAN` buffer creation/reuse, `NVNbuffer` bounds, or span invalidation. It must not be wired into runtime as a replacement for `vseg_contig_locked`. Its value is limited to isolated helper tests until it is either adapted to the real pool index or retired.
 
 **Next safe porting target:** first transplant the data-model pieces into the pinned baseline (pool-entry reach kind, sorted pool index, live-buffer range table and generation), without creating Metal buffers yet. Then add a host integration test that exercises the exact pinned baseline pool table. Only after that should `vseg_contig_locked` and `vspan_get_locked` be ported, with GPU fill + middle-segment unmap tests and fence-safe retirement. No runtime code was changed in this review.
+
+
+## Baseline re-audit correction: pinned source already contains the first-generation REACH_SPAN path
+
+A direct fetch of the exact pinned source `seedds/nxnative@c0c465fae981cc9b35f61e4042525d8ab8767568` shows that it already contains `pool_ent.reach`, `vseg_contig_locked`, `vspan_get_locked`, `vspan_find_res_locked`, cross-segment handling in `pool_find_ex_pc`, and overlapping-span invalidation in `pool_take_out`. The prior roadmap incorrectly treated these core first-generation mechanisms as entirely absent from the pinned baseline.
+
+The actual gap is narrower and more useful to target:
+
+- The pinned baseline has the basic cross-segment `REACH_SPAN` resolver already; porting a second copy of `vseg_contig_locked` or `vspan_get_locked` would duplicate existing behavior.
+- The newer upstream revision adds/changes additional sparse-pool behavior around absolute 4 MiB segmentation of `vrun_set`, texture-only segment exclusion from `gmem_map`, residency-only base-buffer reclaim under resident spans, and more refined range/generation indexing and cache invalidation.
+- The pinned `pool_take_out` already drops overlapping spans when a virtual range is removed, so the next audit must focus on whether replacement paths and residency transitions invalidate/reclaim exactly the same ranges, not merely add another invalidation hook.
+- The correct next engineering task is a function-level diff of the pinned and newer `nvn_mtl.m` around `vrun_set`, `gmem_map`, `pool_find_ex_pc`, `vspan_reclaim_covered_locked`, `g_vbuf/g_vtex`, and the generation counters. Only missing deltas should become patches.
+
+This correction supersedes the earlier statement that the pinned baseline needs the basic `REACH_SPAN` mechanism implemented from scratch. Patch 0308 remains a standalone algorithm exercise and is not required to replace the existing runtime resolver. No runtime code was changed by this audit.
