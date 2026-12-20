@@ -42,7 +42,7 @@ index c0604b5..c0604b5 100644
  ifeq ($(strip $(GAME)),)
 -ifneq ($(filter-out clean t_gpuarchiver check_t_gpuarchiver t_yaz0 check_t_yaz0 t_yaz0_asan yaz0-asan,$(or $(MAKECMDGOALS),t_nvn)),)
 +ifneq ($(filter-out clean t_gpuarchiver check_t_gpuarchiver t_nvn_be check_t_nvn_be t_yaz0 check_t_yaz0 t_yaz0_asan yaz0-asan,$(or $(MAKECMDGOALS),t_nvn)),)
- $(error GAME is not set: make GAME=<base game title ID>: $(shell python3 ../../games/game.py list | awk -F'\\t' '{printf "%s (%s)  ", $$1, $$3}'))
+ $(error GAME is not set: make GAME=<base game title ID>: $(shell python3 ../../games/game.py list | awk -F'\t' '{printf "%s (%s)  ", $$1, $$3}'))
  endif
  endif
 @@ -1420,6 +1420,9 @@
@@ -63,6 +63,7 @@ index 0000000..0000000
 @@ -0,0 +1,44 @@
 +// CPU-only tests for the NVN backend selector. No Metal device or game files
 +// are needed: the caller supplies the OS and GPU-family capabilities.
++#include <stddef.h>
 +#include <stdio.h>
 +#include <string.h>
 +
@@ -97,7 +98,7 @@ index 0000000..0000000
 +        int ok = got == cases[i].want && why &&
 +                 strcmp(why, cases[i].why) == 0;
 +        if (!ok) {
-+            fprintf(stderr, "case %u: got Metal %d (%s), wanted Metal %d (%s)\n",
++            fprintf(stderr, "case %zu: got Metal %d (%s), wanted Metal %d (%s)\n",
 +                    i, got, why ? why : "(null)", cases[i].want, cases[i].why);
 +            failed++;
 +        }
