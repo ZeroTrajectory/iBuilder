@@ -1,6 +1,6 @@
 # Metal 3 API migration matrix
 
-Status: source-level design map only; no Metal 3 source has yet been ported into iBuilder.
+Status: the selector and a CPU-testable GPU-address interval helper are now present as engine patch artifacts; no runtime NVN Metal 3 queue / encoder / binding path has yet been ported into iBuilder.
 Date: 2026-12-20.
 Target: iPad Pro 12.9-inch (2021), M1 / 16 GB, iPadOS 18.7.
 
@@ -142,6 +142,14 @@ The branch now contains its first executable engine-source patch artifact: `engi
 **Verification performed:** both changed Makefile hunks were checked against the exact pinned nxnative `c0c465fa` file and matched without fuzz. The selector test was compiled with Clang using `-std=c11 -O2 -Wall -Wextra -Werror` and ran successfully: 10 cases, 0 failures.
 
 **Scope limit:** this patch does not yet include the selector from `nvn_mtl.m` or create any Metal objects. It does not switch the runtime backend, add a classic queue, bind resources, compile MSL 3.2, or build a host dylib. It is a tested pure-C foundation for the subsequent runtime patch, not a Metal 3 compatibility milestone by itself.
+
+## Second source artifact committed: GPU-address interval index
+
+The branch now also contains `engine-patches-next/base/0303-nvn-metal3-gpu-address-spans.patch`. It adds `dm/gfx/nvn/nvn_mtl3_spans.h`, a portable C interval index intended for the M3 resolver that translates a GPU virtual address into a resident buffer token and byte offset. Ranges are half-open, kept sorted, reject overlap and overflow, permit adjacency, and remove only an exact base/token pair so a stale resource release cannot remove a replacement allocation at a reused address.
+
+The patch adds `t_nvn_mtl3_spans.c` and a no-game-data Makefile target. The test was compiled with Clang using `-std=c11 -O2 -Wall -Wextra -Werror` and passed **674 checks, 0 failures**, covering empty tables, exact boundaries, gaps, out-of-order insertion, adjacency, overlap rejection, invalid ranges, removal/reuse, dynamic growth and lookup over 257 intervals. The new target is also included in `scripts/build-host.sh`'s `HOST_TESTS=1` self-test loop.
+
+**Scope limit:** this is the data structure for a future `m3_buf_add / m3_buf_del / m3_buf_at` adapter; it is not yet connected to iBuilder's `res_add_at / res_remove`, and no current `nvn_mtl.m` call site uses it. It does not create a Metal queue, encode a draw, or enable Metal 3 gameplay. Its purpose is to make the address-resolution primitive independently testable before it is placed under the residency lock.
 
 ## Direct-submit function mapping against the pinned engine
 
