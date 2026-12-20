@@ -474,3 +474,27 @@ Added `engine-patches-next/tests/vrange-cell-boundary-model.c`, a standalone C11
 **Local validation:** a corresponding standalone C11 fixture was compiled with Clang using `-std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined` and passed **455 checks, 0 failures**. This is still a model test, not a build of the committed file through the repository Makefile, not the upstream `nvn_hmap` implementation, and not the exact Objective-C engine source. The test is intentionally labelled as a model so it cannot be mistaken for runtime coverage.
 
 The earlier randomized differential result and this boundary fixture together provide better confidence in the index algorithm, but the candidate still has not been applied to the pinned `nvn_mtl.m`. Next, the implementation must be tested against the actual pinned hash-map and canonical-entry code before any runtime integration.
+
+
+## Seventeenth implementation step: hash-map, lock, and lifecycle contract audit
+
+Fetched the exact pinned and newer nvn_hmap.h implementations and traced the pinned range-table entry points in nvn_mtl.m.
+
+### Contracts confirmed in the pinned implementation
+
+- nvn_hmap is an open-addressing map with fixed-length byte keys and non-null pointer values. Its get, put, and del operations do not lock; the header explicitly assigns synchronization to callers.
+- The range identity key is a 64-bit value. The map value is a pointer-encoded canonical entry index + 1; zero/NULL means absent. A swap-delete must repair the moved entry's map value.
+- nvn_hm_put returns the previous value for an existing key; nvn_hm_del returns the deleted value. The range table uses these calls as index bookkeeping and does not own a separately allocated value for each identity-map slot.
+- Hash-map growth allocates new key/value arrays, re-inserts live entries, and frees the old arrays. Allocation failure calls abort(); the range table's dynamic arrays instead use realloc_or_die / MDIE-style fatal allocation handling. A candidate port must preserve the project's failure policy.
+- In the pinned revision, g_vbuf and g_vtex mutations, their identity maps, secondary sorted indexes, and relaxed atomic count mirrors are protected by g_mu. Public add/delete/drop functions acquire that mutex; internal helpers are called while it is held. g_vbuf_n / g_vtex_n are fast-path mirrors, not independent ownership counts.
+- Range replacement is a locked transaction at the data-structure level: remove old secondary membership, update the canonical entry, then publish new membership. Range deletion removes secondary membership before deleting the identity key and swap-moving the canonical tail entry.
+
+### Newer-source change that must not be folded into the same patch blindly
+
+The later upstream revision introduces g_bbuf for buffers in ordinary BIG_MIN pools, guarded by a separate os_unfair_lock, with its own atomic count and generation updates. It is deliberately separate from g_vbuf / g_mu to avoid making ordinary buffer init/finalize contend on the main sparse-pool lock. The pinned baseline does not have this exact split. Before considering it, producer/finalizer call sites, pool teardown paths, and lock-order constraints must be mapped in the pinned tree. Replacing only the range-table struct would not implement this feature safely.
+
+### Integration decision
+
+The 4 MiB cell-index candidate can preserve the pinned g_vbuf / g_vtex lock contract, but the current standalone model still does not execute the actual nvn_hmap functions or production fatal-allocation paths. The next test should compile the exact nvn_hmap.h against a small adapter and exercise the real canonical identity map plus the cell secondary index, including hash-map growth, collision-heavy keys, swap-delete repair, replacement, pool/range drops, and final-cell cleanup. Only after that should a source patch be considered.
+
+**Validation boundary:** this step is a source and synchronization audit. No runtime code was changed, no Apple SDK build or IPA was produced, and no iPad/Metal execution was tested.
