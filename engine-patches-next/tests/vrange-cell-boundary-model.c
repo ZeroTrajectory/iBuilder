@@ -75,7 +75,7 @@ int main(void) {
     ck(!has_member(100,3));
     /* Half-open overlap: [100,200) and [200,300) are adjacent, not overlapping. */
     ck(!(100<300 && 200>200)); ck(!(200<100 && 300>100));
-    ck(100<201 && 200>200); /* [100,200) does not overlap [200,201): false below */
+    ck(100<201 && 200>199); /* [100,200) overlaps [199,201). */
     ck(!(100<201 && 200>200));
     /* Large-list deletion and reclassification. */
     del(2); invariant(); ck(!has_large(2));
