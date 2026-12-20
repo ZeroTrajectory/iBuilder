@@ -36,12 +36,12 @@ diff --git a/dm/gfx/nvn/nvn_mtl3_spans.h b/dm/gfx/nvn/nvn_mtl3_spans.h
 +
 +    nvn_mtl3_span_result result = NVN_MTL3_SPAN_OK;
 +    for (size_t i = 0; i < removal_count; ++i) {
-        // Removal identity is (base, token); length must be zero.
-        if (!removals[i].token || removals[i].length) {
-            result = NVN_MTL3_SPAN_INVALID;
-            break;
-        }
-        result = nvn_mtl3_spans_remove(&next, removals[i].base,
++        // Removal identity is (base, token); length must be zero.
++        if (!removals[i].token || removals[i].length) {
++            result = NVN_MTL3_SPAN_INVALID;
++            break;
++        }
++        result = nvn_mtl3_spans_remove(&next, removals[i].base,
 +                                       removals[i].token);
 +        if (result != NVN_MTL3_SPAN_OK) break;
 +    }
