@@ -114,6 +114,16 @@ A structural comparison confirms why this is a rebase, not a file copy:
 
 This source comparison is based on the public nxnative and manosaba-mobile trees; it has not yet been compiled against iBuilder's engine inputs.
 
+## Third reference: S2Arm's Metal 3 backend, including sparse textures
+
+A more recent and broader reference has been inspected: [jhaizhou-ops/S2Arm](https://github.com/jhaizhou-ops/S2Arm), commit `8860002a02aa7c21d3e80a9193be3037e14e125d`. It declares iOS/iPadOS 18+ and macOS 15+ support and keeps Metal 4 and Metal 3 paths in the same NVN renderer. Its M3 design includes a classic command queue and fence, classic render / compute / blit encoders, a GPU-address buffer range table, and `DmTable3` per-stage resource bindings.
+
+Most importantly, S2Arm has a **partial Metal 3 sparse-texture route**: classic `MTLHeapTypeSparse` heaps, `MTLResourceStateCommandEncoder` page mapping, and explicit `useHeaps` declarations on each M3 render / compute encoder. Its source comments explain that sparse heaps are deliberately not added to the residency set because the author observed an AGX driver crash during residency enumeration. The route currently targets eligible 2D / 2D-array textures; it does not demonstrate full coverage of iBuilder's 3D sparse mapping and physical-page aliasing.
+
+The evidence must be interpreted carefully: S2Arm has a dual-backend GPU smoke test and a separate NVN sparse page-table unit test. The page-table test uses a simulated page table and checks memory semantics; it is not itself an iOS GPU test. The source has an optional real-GPU sparse upload readback check, and its comments report local M3 testing, but the public real-device compatibility list at the inspected commit contains no iPad entry. Its iPadOS 18+ platform statement is therefore a useful implementation reference, **not proof of an M1 iPad Pro on iPadOS 18.7 running Switch games**.
+
+The API matrix now records what can be reused from S2Arm and what remains unmatched in the pinned iBuilder source. No S2Arm code has been copied into the user's branch: its code is a large, independently evolved fork, and its outer project is Apache-2.0 while the imported NVN graphics code carries separate MIT / upstream attribution obligations.
+
 ## Detailed API mapping
 
 The line-by-line migration matrix is maintained separately in [METAL3-API-MAP.md](METAL3-API-MAP.md). It compares the pinned nxnative `c0c465fa` source against the D2R Mobile M3 path and marks the unresolved sparse-texture and mesh/task paths explicitly. Use that matrix as the implementation checklist; it is a source audit, not a claim that those changes have been coded or built.
