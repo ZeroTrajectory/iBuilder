@@ -1,0 +1,74 @@
+diff --git a/dm/gfx/nvn/nvn_mtl3_spans.h b/dm/gfx/nvn/nvn_mtl3_spans.h
+--- a/dm/gfx/nvn/nvn_mtl3_spans.h
++++ b/dm/gfx/nvn/nvn_mtl3_spans.h
+@@ -134,6 +134,32 @@
+     return 1;
+ }
+ 
++// Resolve [address, address + length) only when the complete range belongs to one
++// buffer. Adjacent intervals remain distinct resources and cannot be combined.
++static inline int nvn_mtl3_spans_find_range(const nvn_mtl3_span_table *table,
++                                            uint64_t address,
++                                            uint64_t length,
++                                            uintptr_t *token_out,
++                                            uint64_t *offset_out) {
++    if (token_out) *token_out = 0;
++    if (offset_out) *offset_out = 0;
++    if (!table || !table->count || !length || address > UINT64_MAX - length)
++        return 0;
++
++    size_t lo = 0, hi = table->count;
++    while (lo < hi) {
++        size_t mid = lo + (hi - lo) / 2;
++        if (table->items[mid].lo <= address) lo = mid + 1;
++        else hi = mid;
++    }
++    if (!lo) return 0;
++    const nvn_mtl3_span *span = &table->items[lo - 1];
++    if (address >= span->hi || length > span->hi - address) return 0;
++    if (token_out) *token_out = span->token;
++    if (offset_out) *offset_out = address - span->lo;
++    return 1;
++}
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/dm/gfx/tests/t_nvn_mtl3_spans.c b/dm/gfx/tests/t_nvn_mtl3_spans.c
+--- a/dm/gfx/tests/t_nvn_mtl3_spans.c
++++ b/dm/gfx/tests/t_nvn_mtl3_spans.c
+@@ -104,6 +104,34 @@
+     nvn_mtl3_spans_destroy(&t);
+ }
+ 
++static void test_find_range_containment(void) {
++    nvn_mtl3_span_table t; nvn_mtl3_spans_init(&t);
++    CHECK(nvn_mtl3_spans_add(&t, 0x1000, 0x100, 1) == NVN_MTL3_SPAN_OK, "range test first buffer");
++    CHECK(nvn_mtl3_spans_add(&t, 0x1100, 0x100, 2) == NVN_MTL3_SPAN_OK, "range test adjacent buffer");
++    uintptr_t token = 0; uint64_t offset = 0;
++    CHECK(nvn_mtl3_spans_find_range(&t, 0x1000, 0x100, &token, &offset) &&
++          token == 1 && offset == 0, "whole first buffer resolves");
++    CHECK(nvn_mtl3_spans_find_range(&t, 0x1080, 0x80, &token, &offset) &&
++          token == 1 && offset == 0x80, "interior subrange resolves");
++    CHECK(nvn_mtl3_spans_find_range(&t, 0x10ff, 1, &token, &offset) &&
++          token == 1 && offset == 0xff, "last byte resolves as a one-byte range");
++    CHECK(!nvn_mtl3_spans_find_range(&t, 0x10ff, 2, &token, &offset),
++          "range crossing adjacent buffer boundary is rejected");
++    CHECK(nvn_mtl3_spans_find_range(&t, 0x1100, 0x100, &token, &offset) &&
++          token == 2 && offset == 0, "whole second buffer resolves");
++    CHECK(!nvn_mtl3_spans_find_range(&t, 0x1200, 1, &token, &offset),
++          "end-exclusive address does not resolve");
++    CHECK(!nvn_mtl3_spans_find_range(&t, 0x11ff, 2, &token, &offset),
++          "range past final buffer is rejected");
++    token = 77; offset = 77;
++    CHECK(!nvn_mtl3_spans_find_range(&t, 0x1000, 0, &token, &offset) &&
++          token == 0 && offset == 0, "zero-length range rejected and outputs cleared");
++    token = 77; offset = 77;
++    CHECK(!nvn_mtl3_spans_find_range(&t, UINT64_MAX - 1, 4, &token, &offset) &&
++          token == 0 && offset == 0, "overflowing query rejected and outputs cleared");
++    nvn_mtl3_spans_destroy(&t);
++}
++
+ int main(void) {
+     test_empty_and_bounds();
+     test_order_gaps_and_adjacency();

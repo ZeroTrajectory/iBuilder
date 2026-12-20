@@ -153,15 +153,13 @@ Before using this as the production resolver, the M3 integration must audit whet
 
 **Scope limit:** this is the data structure for a future `m3_buf_add / m3_buf_del / m3_buf_at` adapter; it is not yet connected to iBuilder's `res_add_at / res_remove`, and no current `nvn_mtl.m` call site uses it. It does not create a Metal queue, encode a draw, or enable Metal 3 gameplay. Its purpose is to make the address-resolution primitive independently testable before it is placed under the residency lock.
 
-## Third runtime-adjacent artifact: optional residency address audit
+## GPU-address interval and complete-range lookup
 
-A host-only patch is now present at `engine-patches-next/host/0015-nvn-mtl3-gpu-address-audit.patch`. It includes the portable span helper from base patch 0303 and hooks it into the existing `res_add_at` / `res_remove` lifecycle under `g_res_mu`.
+Base patches `0303` and `0304` provide a CPU-testable half-open interval table and a semantic test for two independent Metal GPU ranges backed by shared guest CPU pages.
 
-It is deliberately opt-in: set `DM_NVN_M3_ADDR_AUDIT=1` to record each resident `MTLBuffer.gpuAddress .. gpuAddress + length` interval, verify lookup at the first and last byte, and remove the exact buffer token when residency is retired. If an overlap, invalid interval or inconsistent removal is observed, the audit table is discarded and a diagnostic is logged; the existing Metal 4 renderer continues unchanged. With the variable absent, this patch adds no interval-table operations to the normal resource path.
+Base patch `0305-nvn-metal3-gpu-address-range-lookup.patch` adds `nvn_mtl3_spans_find_range`. Unlike the point lookup, it succeeds only when the entire requested byte range lies within one registered buffer. It rejects zero-length and overflowing queries, the exclusive end address, requests extending beyond a buffer, and requests crossing into a neighboring buffer even when the two GPU intervals are adjacent.
 
-This distinction matters for iBuilder: its large guest pools can overlap in CPU memory and its pool / sparse paths can alias backing storage, but the M3 resolver must map **Metal GPU virtual addresses**, not guest CPU addresses. Two distinct `MTLBuffer` wrappers over shared CPU pages can therefore remain two independent entries when their Metal GPU ranges differ. Base patch 0304 adds a corresponding semantic test; the span suite now passes **680 checks, 0 failures** under local Clang (`-std=c11 -O2 -Wall -Wextra -Werror`).
-
-**What this audit does not prove:** it only sees buffers that enter the existing residency registration path; it does not prove every address-bearing NVN binding has been registered, and it is not the M3 resolver used by draw/dispatch. The host patch has not yet been compiled in the complete Apple host worktree or run on an iPad. It is a runtime observation hook to de-risk the later resolver, not an enabled Metal 3 backend.
+The range test adds nine checks. This helper is still a portable lookup primitive: it is not yet wired into the live NVN draw, compute, indirect, or blit binding paths.
 
 ## Direct-submit function mapping against the pinned engine
 
