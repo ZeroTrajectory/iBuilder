@@ -94,6 +94,24 @@ The current host recipe has a specific hook for these changes: `scripts/build-ho
 
 No part of this recorder/queue/encoder source port has been committed yet. This section records the verified patch boundary; it is not a claim that the M3 backend already builds.
 
+## Patch routing and host-build integration
+
+The source port must be split across the repository's three patch layers. This is not interchangeable:
+
+- `engine-patches-next/base/*.patch` is applied by `scripts/make-next-base.sh` to the synchronized engine tree, after the four current base patches (0202, 0203, 0206 and 0301). The recorder header `dm/gfx/nvn/nvn_rec.h` belongs here: it is part of the engine tree consumed by the host compile and is not eligible for the later single-file host patch hook.
+- `engine-patches-next/host/00[1-9][0-9]-*.patch` is copied into the host build's patch directory. The existing `engine-patches-next/load/0210-host-patches-after-0013-on-nvn-mtl-copy.patch` changes the external `load/prebuild_loadable.sh` recipe so host patches numbered 0014 and later are applied to the isolated `nvn_mtl.m` source copy, after patches 0007–0009. That hook explicitly rejects a patch that changes any file other than `dm/gfx/nvn/nvn_mtl.m`. It is suitable for changes that must be made to the exact NVN Objective-C source copy that is compiled; it cannot carry the `nvn_rec.h` changes.
+- A coordinated implementation will therefore need a base patch for the recorder/replay contract (and any shared engine changes), plus one or more host patches for the final `nvn_mtl.m` compile-copy where ordering after 0009 matters. The resulting build manifest must list both sets and their hashes.
+
+### Host build is not self-contained in this fork
+
+`scripts/build-host.sh` requires `IBUILDER_HOST_WORKTREE` (or its documented aliases) and stops when it is unset. The worktree must contain `out-stage/`, `tools/`, `load/`, `paches/`, `out-stage/out-video/` and the prebuilt `out-load-ui/` used by its export checks. The script copies these inputs to a temporary mirror and runs that worktree's `load/prebuild_loadable.sh` and `tools/build_host_ios.sh`; it also requires an Apple toolchain (`xcrun`, Xcode and the iPhoneOS SDK). This is separate from `scripts/make-next-base.sh`, which synchronizes the engine with NX2Apple's `tools/engine.py` and `patches/series`, then applies the base patches. The pinned public NX2Apple tree inspected for this port supplies those engine-sync inputs, but not the required `load/`, `paches/` or generated host worktree outputs.
+
+The repository's current `.github/workflows/build-ipa.yml` does not fill this gap: it fetches the prebuilt host archive pinned in `sidestore/engine-inputs.env` and builds the app half. It does not run `scripts/build-host.sh` or compile the NVN engine. Pinning that workflow to an Xcode 27 runner therefore does not by itself produce a Metal 3 host.
+
+There is also a concrete deployment-target blocker in the current host recipe: the build manifest records `arm64-apple-ios26.0` for the device host and `arm64-apple-ios27.2-simulator` for the simulator host. The M3 work needs a separate iOS 18 device target and an actual dylib load-command check. Changing the Swift app's deployment target or `DeviceCompat.swift` alone does not change this host target.
+
+**Build prerequisite before an IPA attempt:** provide or reconstruct a complete, reproducible host worktree and its non-source build inputs for the Xcode runner; then change the device target and prove the generated host's `minos` is at or below iOS 18.7. Until this exists, an app-only CI run can at best package the old prebuilt host and cannot validate the Metal 3 source port.
+
 ## Recommended implementation order
 
 1. Port `nvn_mtl.m` and `nvn_rec.h` together: add the M3 backend switch, classic queue / command-buffer / event-fence lifecycle, and matching recorder/replay operations while retaining the Metal 4 path unchanged.
