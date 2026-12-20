@@ -1,7 +1,7 @@
 diff --git a/dm/gfx/nvn/nvn_mtl3_spans.h b/dm/gfx/nvn/nvn_mtl3_spans.h
 --- a/dm/gfx/nvn/nvn_mtl3_spans.h
 +++ b/dm/gfx/nvn/nvn_mtl3_spans.h
-@@ -196,6 +196,72 @@ static inline nvn_mtl3_span_result nvn_mtl3_spans_replace(
+@@ -196,12 +196,59 @@ static inline nvn_mtl3_span_result nvn_mtl3_spans_replace(
      return NVN_MTL3_SPAN_OK;
  }
  
@@ -64,7 +64,7 @@ diff --git a/dm/gfx/nvn/nvn_mtl3_spans.h b/dm/gfx/nvn/nvn_mtl3_spans.h
 diff --git a/dm/gfx/tests/t_nvn_mtl3_spans.c b/dm/gfx/tests/t_nvn_mtl3_spans.c
 --- a/dm/gfx/tests/t_nvn_mtl3_spans.c
 +++ b/dm/gfx/tests/t_nvn_mtl3_spans.c
-@@ -179,6 +179,54 @@ static void test_transactional_replace(void) {
+@@ -179,4 +179,46 @@ static void test_transactional_replace(void) {
      nvn_mtl3_spans_destroy(&t);
  }
  
@@ -111,8 +111,8 @@ diff --git a/dm/gfx/tests/t_nvn_mtl3_spans.c b/dm/gfx/tests/t_nvn_mtl3_spans.c
 +}
 +
  int main(void) {
-@@ -191,6 +239,7 @@ int main(void) {
+@@ -191,3 +233,4 @@ int main(void) {
      test_find_range_containment();
      test_transactional_replace();
 +    test_batch_transaction();
-     printf("%s t_nvn_mtl3_spans: %u checks, %u failures\\n",
+     printf("%s t_nvn_mtl3_spans: %u checks, %u failures\n",
