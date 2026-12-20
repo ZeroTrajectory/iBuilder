@@ -303,3 +303,8 @@ The test additions model a sparse replacement involving two old physical spans a
 A follow-up correction tightened removal validation: removal entries must have a non-zero token and zero length. The patch artifact now contains that corrected check.
 
 **Validation status:** patch 0307 is committed as a source patch artifact; it has not yet been applied to the pinned host worktree or compiled by the repository's test target. This is still resolver infrastructure, not pool lifecycle integration or a working renderer. The next integration must stage the batch while holding `g_mu`, and must separately preserve the old buffers' strong references until their GPU submission fences permit release.
+
+
+### Patch-format verification follow-up
+
+During review, the first 0307 artifact had incorrect unified-diff hunk counts. These have now been corrected, and a structural pass confirmed that all three hunk headers' declared old/new line counts match the actual context/addition/removal lines. The test's final diagnostic format string was also normalized to a single C newline escape. This checks patch-file structure only; it does not replace applying the patch to the pinned engine tree or compiling/running the C test.
