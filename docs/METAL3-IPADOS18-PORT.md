@@ -415,3 +415,35 @@ A second upstream cross-check was made against `seedds/nxnative@b9fda1c6076fda79
 This new evidence changes the immediate implementation strategy: do not invent a new standalone API and then assume it matches upstream semantics. First extract the exact `vrange_tab` structure and helper contracts from the upstream implementation and map them to the pinned baseline's `vrange_tab` callers. Then port the cell map and large-list bookkeeping together, retaining the existing table's identity map and lock ownership. The differential test should use the upstream test cases as named semantic fixtures, then add deterministic randomized operation sequences comparing the old sorted-index implementation with the candidate cell index.
 
 **Validation boundary:** this step is source/test review only. No new C module, runtime patch, Apple build, IPA, or iPad test is claimed. The source reference is [upstream t_sparse_seg.m](https://github.com/seedds/nxnative/blob/b9fda1c6076fda79e890c1b772eaad8b9c5554e3/dm/gfx/tests/t_sparse_seg.m) and the regression explanation is in [upstream memory.md](https://github.com/seedds/nxnative/blob/b9fda1c6076fda79e890c1b772eaad8b9c5554e3/docs/reference/memory.md).
+
+## Fourteenth implementation step: exact `vrange_tab` data-model and operation audit
+
+Fetched and compared the complete range-table block from the pinned source and the newer upstream source, rather than relying on search excerpts.
+
+- Pinned source blob: `seedds/nxnative/dm/gfx/nvn/nvn_mtl.m` blob `16901b1616b81fcafcb5515dfeaea55cdc8e0bed`.
+- Newer source blob: `seedds/nxnative/dm/gfx/nvn/nvn_mtl.m` blob `1b5231396f55a1b9be2f0e066b1115dfef78915d`.
+
+The pinned table is `{ent, map, idx, dirty}`: `map` resolves an identity key to an entry index, while `idx` is rebuilt by sorting all ranges and computing a prefix maximum `max_hi`. The newer table is `{ent, map, cells, large}`: the identity map and canonical entry array remain, while the sorted index is replaced by a cell hash map and a large-range vector.
+
+The exact newer operation contracts are now mapped:
+
+1. **Insert / replace (`vrange_put`):** reject empty or reversed half-open ranges; return 0 for an identical existing mapping; for a changed key, remove the old cell/large-list membership before changing the canonical entry and indexing the replacement; new identities append to `ent` and store index+1 in `map`.
+2. **Index add / delete:** compute inclusive cell endpoints from the half-open range using `(hi - 1) >> 22`; use the large list only when the range spans more than 64 cells; otherwise add one keyed item to every covered cell. Deletion removes the key from each corresponding cell and destroys the cell bucket when its final item is removed.
+3. **Delete / drop pool:** deletion first removes all secondary-index memberships, then removes the identity-map key and swap-removes the canonical entry, repairing the moved entry's index+1 mapping. Pool deletion repeatedly uses that same path.
+4. **Drop range:** for a query spanning more than 64 cells, scan canonical entries; for a smaller query, visit the intersected cells and the large list. On a match, delete by identity and reacquire the cell pointer because deleting its last item may free that bucket.
+5. **Overlap / point lookup:** small overlap queries inspect their cells plus the large list; very large queries fall back to canonical entries. Point lookup inspects one cell plus the large list and selects the containing range with the greatest exclusive high address. Coverage repeatedly advances to the high address returned by point lookup.
+
+The upstream unit fixture provides six named checks covering insertion, maximum-range point lookup, large-range lookup, overlap boundaries, shrink-and-reindex replacement, range deletion across normal and large entries, and pool deletion with empty-cell cleanup. The fixture is useful but is not a randomized old-vs-new differential suite; that stronger check remains necessary before integration.
+
+### Porting hazards identified
+
+- The `map` index is stored as pointer-sized `index + 1`; the canonical `ent` array's swap-delete must update the moved key every time.
+- Cell entries are deliberately duplicated across every covered cell. A range must be removed from every old cell before its canonical `lo/hi` is changed.
+- `vrange_drop_range` must reacquire a cell pointer after deletion; retaining the old pointer can become a use-after-free when the cell becomes empty.
+- The `large` threshold is based on the number of intersected cells, not byte length alone. Exactly 64 cells remains cell-indexed; 65 cells uses the fallback list.
+- All range semantics are half-open. Adjacent ranges do not overlap, and an address equal to `hi` is not contained.
+- The upstream implementation relies on its existing `nvn_hmap`, `realloc_or_die`, and `MDIE` allocation policy. A portable extraction cannot silently replace those contracts with fallible allocation or different failure semantics.
+
+**Decision:** the new index can be ported as a focused replacement of the pinned `vrange_tab` secondary index while preserving its canonical entries, identity map, global locks, atomic count mirrors, and all existing callers. It must not be combined with the earlier standalone GPU-address span helper; they index different address domains and lifecycles. Before modifying `nvn_mtl.m`, add a deterministic differential test against the pinned sorted implementation, including the upstream fixtures plus randomized put/update/delete/drop/query sequences and assertions on canonical entries, identity-map indices, cell membership, large-list membership, and query results.
+
+**Validation boundary:** exact source comparison only. No runtime patch, host compilation, IPA, or iPad test was performed in this step.
