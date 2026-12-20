@@ -283,3 +283,12 @@ This also identifies a necessary correction to the earlier diagnostic patch 0015
 The reference implementation's own `pool_ent` uses a non-owning buffer pointer alongside a separate strong-reference collection, and defers removed-buffer release until submissions complete. That validates the ownership separation, but its code is not a drop-in patch: iBuilder's pinned source has different structures, sparse semantics, and a much larger MTL4-only command path.
 
 **Implementation status:** this is a source-level integration map, not a runtime change. No new host patch is claimed in this audit. The next code change must implement the registration/removal calls at all six lifecycle points, provide a safe retained lookup API, and add tests for ordinary pools, lazy materialization, chunk replacement, sparse replacement, and address reuse before any draw/compute binding is switched to it.
+
+
+## Eighth implementation step: transactional span replacement primitive
+
+Added base patch `0306-nvn-metal3-gpu-address-transactional-replace.patch`. It extends the pure-C interval table with `nvn_mtl3_spans_replace`, which performs an exact old (base, token) removal and new interval insertion against a temporary copy, then swaps the completed table into place only on success. If the old identity is stale, the new range overlaps another live interval, or allocation fails, the original table remains unchanged.
+
+The accompanying tests cover successful replacement with a longer new chunk, preservation of unrelated spans, rejection of overlap with rollback, and rejection of stale old identities. This primitive is intended for the chunk-lengthening case in `big_lookup`, where the new chunk is created before the old entry is retired. It does not by itself solve the multi-entry sparse-run replacement transaction; that requires a batch operation or a caller-held lock across all removals and additions.
+
+**Validation status:** the patch artifact has been committed, but this session has not compiled or run the repository's host test target for patch 0306. It is a pure-C helper change, not a runtime integration. The authoritative pool lifecycle hooks and safe retained Objective-C lookup remain outstanding.
