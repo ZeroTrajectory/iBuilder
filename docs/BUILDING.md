@@ -13,7 +13,7 @@ A Mac with:
   publish). No iOS workload is needed.
 * `cmake`, `ldid` and `xcodegen` (`brew install cmake ldid xcodegen`), plus Python 3.
 * **Standalone build (default)**: `scripts/fetch-deps.sh device --app-only` downloads and verifies the third-party sources (`zsign` + `app/patches/zsign-inapp.patch`, `OpenSSL.xcframework`, `zstd`, `SPIRV-Cross`, `glslang`) and `scripts/fetch-engine-inputs.sh` the prebuilt engine half (host dylib, shader bridge, game tables and host sources, freely licensed shared fonts: the archive pinned by `sidestore/engine-inputs.env`), into gitignored `target/` and `dist/` folders. No private checkout or `scripts/local.env` is required.
-* Xcode 27: the app does not compile with Xcode 26.6, the newest on GitHub's macOS runners today (see [IPA on GitHub](#ipa-on-github-releases)).
+* Xcode 27: the app does not compile with Xcode 26.6. For GitHub Actions, use the GA Apple-silicon `xcode-27` runner (see [GitHub's announcement](https://github.blog/changelog/2026-10-15-xcode-27-runner-image-generally-available/) and [IPA on GitHub](#ipa-on-github-releases)).
 * **Maintainer / host-rebuild setup (optional)**: if you also rebuild the engine host dylibs from scratch (`scripts/build-host.sh`), point `IBUILDER_HOST_WORKTREE` in `scripts/local.env` at a host build worktree (read-only). Nothing in this repository writes there.
 
 Your dumps, keys and certificates are never needed by the build and must never be committed.
@@ -38,7 +38,7 @@ Without `--app-only`, `fetch-deps.sh` also prepares the previous engine (`IBUILD
 
 `.github/workflows/build-ipa.yml` builds the release IPA on a macOS runner: `gh workflow run build-ipa.yml -f tag=v<version>` (or push the tag). It builds the app half from source (`scripts/fetch-deps.sh device --app-only`, then `scripts/package-ipa.sh device`), takes the prebuilt engine half (host dylib, shader bridge, engine tables and host sources, fonts) from the archive pinned in `sidestore/engine-inputs.env` (`scripts/fetch-engine-inputs.sh`), names the result `iBuilder-<version>.ipa` + `.sha256`, attaches both to the release (a draft's notes are kept), publishes it and starts `release.yml`. `MARKETING_VERSION` in `ios-app/project.yml` must equal the tag's version.
 
-Today the runner's newest Xcode (26.6) does not compile the app, so this workflow fails at `package-ipa.sh`. 0.2.2 to 0.2.6 were built on the maintainer's Mac with Xcode 27 and attached by hand: see [Releasing](#releasing-and-the-sidestore--altstore-source), "By hand".
+The workflow pins `runs-on: xcode-27` (the GA Apple-silicon runner) instead of relying on the floating `macos-latest` image. The workflow still fetches the prebuilt engine inputs pinned in `sidestore/engine-inputs.env`; it does not rebuild the native host. 0.2.2 to 0.2.6 were built on the maintainer's Mac with Xcode 27 and attached by hand: see [Releasing](#releasing-and-the-sidestore--altstore-source), "By hand".
 
 When the engine host is rebuilt: `scripts/make-engine-inputs.sh`, upload the archive to a new `engine-inputs-*` pre-release, and update the three lines of `sidestore/engine-inputs.env` in a pull request.
 
