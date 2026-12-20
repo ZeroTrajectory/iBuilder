@@ -498,3 +498,16 @@ The later upstream revision introduces g_bbuf for buffers in ordinary BIG_MIN po
 The 4 MiB cell-index candidate can preserve the pinned g_vbuf / g_vtex lock contract, but the current standalone model still does not execute the actual nvn_hmap functions or production fatal-allocation paths. The next test should compile the exact nvn_hmap.h against a small adapter and exercise the real canonical identity map plus the cell secondary index, including hash-map growth, collision-heavy keys, swap-delete repair, replacement, pool/range drops, and final-cell cleanup. Only after that should a source patch be considered.
 
 **Validation boundary:** this step is a source and synchronization audit. No runtime code was changed, no Apple SDK build or IPA was produced, and no iPad/Metal execution was tested.
+
+
+## Eighteenth implementation step: exercise the real upstream hash-map implementation
+
+Added `engine-patches-next/tests/nvn-hmap-contract.c`, a focused contract test for the exact `nvn_hmap` API from pinned nxnative revision `c0c465fae981cc9b35f61e4042525d8ab8767568` (`dm/gfx/nvn/nvn_hmap.h`). The test deliberately creates 48 distinct 64-bit keys with the same initial bucket in the 64-slot table, then checks backward-shift deletion at the head and middle of the collision cluster, lookup reachability after deletion, missing-key deletion, replacement return value and stable live count, growth through multiple capacities, preservation of all values across rehash, and exactly-once release callbacks from clear.
+
+**Local validation:** compiled the test against a local copy of the pinned upstream header implementation using Clang C11 with `-O2 -Wall -Wextra -Werror -fsanitize=address,undefined`. Result: **496 checks passed, 0 failures**. The header implementation used for this run was fetched from the exact pinned revision; the test source is committed in this branch. The test is not yet wired into the repository's host-test Makefile, and the run does not compile the full Objective-C NVN translation unit.
+
+### What this closes and what remains
+
+This closes the standalone hash-map API uncertainty: collision handling, backward-shift deletion, replacement semantics, rehash preservation, and clear ownership callback behavior now have a direct test against the pinned implementation rather than a reimplemented map model. It does not yet exercise the canonical `vrange_tab` entry array and its index+1 identity values together with the proposed 4 MiB cell buckets. The next test should compose the actual `nvn_hmap` implementation with that canonical-entry model and assert map-index repair after swap-delete, exact cell multiplicity, and large-list membership under insert/update/drop operations. Only after that combined test is stable should a focused runtime patch be prepared.
+
+**Validation boundary:** no production NVN code was changed; no host build, IPA, or M1 iPadOS 18.7 Metal execution was performed.
