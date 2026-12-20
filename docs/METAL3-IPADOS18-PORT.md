@@ -328,3 +328,14 @@ The current upstream source also shows that `pool_new_put` publishes ordinary po
 **Porting decision:** do not wire `nvn_mtl3_spans` directly into the six lifecycle functions as if it were the complete resolver. Keep it as a tested primitive / optional consistency index. The next real runtime patch must first identify the exact pinned-baseline equivalents for: 4 MiB sparse segmentation, cross-segment reach objects, NVNbuffer range tracking, lazy pool materialization, and fence-safe retirement. The current upstream implementation is a design reference, not a drop-in patch: it is newer than the pinned `c0c465f` source and includes changes that must be reconciled with iBuilder's Metal 3 backend.
 
 No runtime code was changed in this review. This avoids introducing a superficially plausible but incorrect pool hook that could return stale GPU addresses or release a buffer while a command is still using it.
+
+
+## Tenth implementation step: sparse virtual contiguous-run primitive
+
+Added base patch `0308-nvn-mtl3-sparse-contiguous-segment-helper.patch`, introducing a small portable helper that locates the contiguous run of virtual base segments containing an address. It joins exactly adjacent virtual segments, ignores overlay entries marked `REACH_SPAN`, and stops at gaps or non-virtual segments. It returns the run bounds and the base segment index.
+
+This isolates one piece of the upstream `vseg_contig_locked` behavior without pretending to implement the whole pool manager. The helper assumes the caller supplies entries sorted by guest address and that base segments are already authoritative; it does not allocate Metal buffers, update residency, manage 4 MiB range-index cells, or retire old spans. The upstream 4 MiB value belongs to the auxiliary virtual-range index, not a universal sparse-pool segment size.
+
+Tests cover joining adjacent base segments with an overlay present, stopping at a gap, stopping at a non-virtual entry, exclusive-end misses, and clearing output values on misses.
+
+**Validation status:** the source patch and test artifact are committed, but the repository test target and Apple host build have not yet been run. The next step is to compile the portable test independently, then adapt the helper to the exact pinned pool-index representation before any Objective-C runtime hook is attempted.
