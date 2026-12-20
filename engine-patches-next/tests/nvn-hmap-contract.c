@@ -9,7 +9,7 @@
 #include <stdio.h>
 
 static unsigned checks;
-#define CK(x) do { checks++; if (!(x)) { fprintf(stderr, "FAIL line %d: %s\\n", __LINE__, #x); return 1; } } while (0)
+#define CK(x) do { checks++; if (!(x)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); return 1; } } while (0)
 
 static void *token(uintptr_t n) { return (void *)n; }
 static unsigned released;
@@ -78,6 +78,6 @@ int main(void) {
     free(m.keys);
     free(m.vals);
 
-    printf("PASS nvn_hmap exact-header contract: %u checks\\n", checks);
+    printf("PASS nvn_hmap exact-header contract: %u checks\n", checks);
     return 0;
 }
