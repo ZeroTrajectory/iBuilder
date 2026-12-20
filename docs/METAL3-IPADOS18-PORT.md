@@ -339,3 +339,8 @@ This isolates one piece of the upstream `vseg_contig_locked` behavior without pr
 Tests cover joining adjacent base segments with an overlay present, stopping at a gap, stopping at a non-virtual entry, exclusive-end misses, and clearing output values on misses.
 
 **Validation status:** the source patch and test artifact are committed, but the repository test target and Apple host build have not yet been run. The next step is to compile the portable test independently, then adapt the helper to the exact pinned pool-index representation before any Objective-C runtime hook is attempted.
+
+
+### Portable sparse-run helper test result
+
+The 0308 helper's test logic was compiled with Clang in a local standalone C11 harness using `-O2 -Wall -Wextra -Werror`; all 10 checks passed. This is an independent helper-level check only: it is not the repository's Makefile target, not a build of `nvn_mtl.m`, and not an Apple SDK or device test. The patch artifacts' unified-diff hunk counts were also checked against their actual added/removed/context lines; 0307 and 0308 now match.
