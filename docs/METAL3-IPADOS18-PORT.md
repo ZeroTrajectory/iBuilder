@@ -246,3 +246,18 @@ A source-level comparison against the pinned iBuilder NVN file (c0c465fa) and th
 | Copy / upload / readback | Use classic blit encoders and retain source / destination buffers until completion |
 
 The reference implementation is a migration guide, not a drop-in patch: iBuilder's pinned NVN file is much larger and contains additional sparse-pool, aliasing, upload, write-back and resource-retirement behavior. No reference code has been copied into the shipping path in this step. The next source patch should first establish a registry whose add/remove hooks cover the actual buffer-creation and retirement paths, then wire the resolver into the encoder wrappers. Do not enable an M3 backend selector before that coverage is complete.
+
+
+## Sixth source audit: the authoritative registry must follow pool-buffer publication
+
+The pinned NVN source audit narrows the correct lifecycle hooks further. Registering only in `res_add_at` is insufficient: the addressable pool buffer is published by the pool table, and residency is a later operation.
+
+- `pool_new_put` publishes ordinary pool buffers in `g_pools`; large pools may instead publish a `big_pool` entry and create one or more chunk buffers lazily.
+- `pool_materialize` creates a buffer lazily for sparse / physical-backed paths and assigns its Metal `gpuAddress` and `length`.
+- `big_new` creates or extends chunk buffers on demand; replacing a chunk retires the previous buffer while submissions may still reference it.
+- `pool_take_out`, `mtl_pool_del`, and `mtl_pool_replace` remove or atomically replace addressable pool entries. Sparse run replacement is deliberately done under `g_mu` so lookups see the old or new mapping, never a gap.
+- `pool_gone_release` defers release against the open or last committed submission fence. A Metal-VA registry must preserve that exact retirement boundary; removing an interval from lookup and releasing its Objective-C buffer are distinct events.
+
+This means a safe first runtime integration should be owned by the pool table and updated at buffer publication / replacement / removal while `g_mu` is held. It must also cover lazy chunk materialization and chunk growth. The registry should hold a non-owning identity or a stable token only; the existing pool / deferred-release machinery remains responsible for strong ownership and GPU lifetime. Lookup must take a strong local retain before dropping the lock, or otherwise use an equivalent lifetime-safe handoff. A simple pointer token returned after unlocking is not safe.
+
+The audit also confirms why `res_add_at` remains useful only as a diagnostic cross-check: pool buffers enter the address table before first residency, and some internal buffers are not NVN pool entries at all. A complete resolver therefore needs two explicitly distinguished populations (NVN pool-backed GPU VAs and separately registered internal GPU buffers), with collision checks across both. No runtime hooks were changed in this step.
