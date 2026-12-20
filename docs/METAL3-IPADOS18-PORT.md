@@ -459,3 +459,18 @@ Built and ran a standalone C11 differential harness based on the two extracted r
 **What it does not establish:** this harness is a standalone model, not the exact upstream `nvn_mtl.m` functions or the pinned iBuilder implementation. Its identity lookup is a simple test map, not `nvn_hmap`; it does not validate allocation-failure behavior, lock ordering, atomic count mirrors, generation invalidation, or caller integration. The random workload is not a substitute for dedicated exact-boundary fixtures (cell edges, exactly 64 versus 65 intersected cells, exclusive-end behavior, and address overflow), nor for the upstream `t_sparse_seg.m` test. No engine patch was applied, no Apple host build or IPA was produced, and no iPad/Metal test was run.
 
 **Next gate:** add deterministic boundary fixtures and stronger internal invariants (every canonical entry appears in exactly its expected cells or the large list; no stale secondary entries; every identity resolves to the correct canonical entry). Only after those pass should a patch be prepared against the pinned `vrange_tab` block.
+
+## Sixteenth implementation step: deterministic cell-boundary and membership fixtures
+
+Added `engine-patches-next/tests/vrange-cell-boundary-model.c`, a standalone C11 model fixture for the cell-index boundary rules. It covers:
+
+- half-open cell arithmetic at zero, exact 4 MiB boundaries, and one byte across a boundary;
+- exactly 64 intersected cells versus 65 (cell buckets versus the large list);
+- replacement from cell-indexed to a different cell and from large-list to cell-indexed storage;
+- deletion of the final range associated with a cell and verification that no live membership remains;
+- half-open adjacency versus a true one-byte overlap;
+- invariant checks that every live canonical range has its expected secondary membership, every live cell membership points back to a live canonical range in the matching cell, and every large-list entry points to a live range above the threshold.
+
+**Local validation:** a corresponding standalone C11 fixture was compiled with Clang using `-std=c11 -O2 -Wall -Wextra -Werror -fsanitize=address,undefined` and passed **455 checks, 0 failures**. This is still a model test, not a build of the committed file through the repository Makefile, not the upstream `nvn_hmap` implementation, and not the exact Objective-C engine source. The test is intentionally labelled as a model so it cannot be mistaken for runtime coverage.
+
+The earlier randomized differential result and this boundary fixture together provide better confidence in the index algorithm, but the candidate still has not been applied to the pinned `nvn_mtl.m`. Next, the implementation must be tested against the actual pinned hash-map and canonical-entry code before any runtime integration.
