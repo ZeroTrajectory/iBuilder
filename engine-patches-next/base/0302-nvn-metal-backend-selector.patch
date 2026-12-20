@@ -45,7 +45,7 @@ index c0604b5..c0604b5 100644
  $(error GAME is not set: make GAME=<base game title ID>: $(shell python3 ../../games/game.py list | awk -F'\t' '{printf "%s (%s)  ", $$1, $$3}'))
  endif
  endif
-@@ -1420,6 +1420,9 @@
+@@ -1425,6 +1425,9 @@
  t_yaz0_asan: t_yaz0.c ../tools/yaz0.c
  	clang -O1 -g -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer -o $@ t_yaz0.c ../tools/yaz0.c
 +
