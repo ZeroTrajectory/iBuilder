@@ -130,6 +130,33 @@ Source evidence:
 - [S2Arm M3-specific recorder default](https://github.com/jhaizhou-ops/S2Arm/blob/8860002a02aa7c21d3e80a9193be3037e14e125d/graphics/nvn/gfx/nvn/nvn_rec.h#L105-L132).
 - [S2Arm classic command-buffer creation / commit routing](https://github.com/jhaizhou-ops/S2Arm/blob/8860002a02aa7c21d3e80a9193be3037e14e125d/graphics/nvn/gfx/nvn/nvn_rec.h#L459-L489).
 
+## Direct-submit function mapping against the pinned engine
+
+The M3 reference's useful code is not a standalone set of functions. It changes a group of existing seams together:
+
+| Seam | iBuilder c0 source | S2Arm M3 behavior | Porting constraint |
+|---|---|---|---|
+| Backend initialization | `mtl_init_once()` creates the old `g_q` for auxiliary work, then requires Metal4 and creates the MTL4 queues / residency state. | Selects `g_m3` before creating MTL4-only objects; creates `g_q3`, `g_fence3` and M3 tables when on the older backend. | Add a classic game queue, but do not create or dereference allocators, MTL4 queues, MTL4 argument tables or MTL4 compilers on the M3 branch. Reconcile the existing auxiliary `g_q` and all queue users first. |
+| Command-buffer end | `m4_end()` emits MTL4 stage/queue barriers and then ends the encoder. | On M3, updates `g_fence3` on render or blit encoders and ends them; M4 retains its full-barrier / producer-coverage logic. | Preserve iBuilder's game-barrier and alias-flush rules. A single fence update is not automatically equivalent to MTL4 visibility or resource-alias barriers. |
+| Resource tables | `g_vt/g_ft/g_ct/g_up_ct/g_ot` are `MTL4ArgumentTable` objects, with GPU addresses, resource IDs and argument-table binding. | `tab_new` returns `DmTable3` on M3. It stores buffer + offset, texture and sampler slots; `m3_table_apply` sends changed slots to the appropriate classic encoder stages. | Rebuild all stage tables, including task/object/mesh, upload and present tables. Validate slot limits and stale-slot clearing; do not simply cast the table object. |
+| GPU address lookup | MTL4 shader / draw calls consume GPU virtual addresses directly; the host maintains NVN pool / span maps. | `m3_buf_at` finds a resident `MTLBuffer` whose GPU-address interval contains the requested address and returns its offset; direct and indirect draw/dispatch wrappers then call classic buffer-based selectors. | Reuse iBuilder's actual pool ownership and residency lifetime. Test addresses at pool boundaries, subranges, chunked pools, retired pools, converted vertex buffers and indirect records. |
+| Render / compute / copy | `enc_r_begin_pass`, `enc_c_begin`, `enc_b_begin` create MTL4 encoders; draw and dispatch wrappers pass GPU addresses or MTL4 tables. | Branches to classic render / compute / blit encoders, waits on `g_fence3`, applies per-stage tables before each draw/dispatch, and resolves indirect/index addresses to buffer + offset. | iBuilder has more draw-barrier, copy-hazard, feedback, attachment and profiling logic than the reference. Port the wrapper behavior with iBuilder's semantics intact. |
+| Resource residency | iBuilder's residency manager includes shared pools, aliased resources, placement sparse textures, recycled heaps and deferred release. | S2Arm reuses a queue residency set for ordinary M3 resources, but keeps classic sparse heaps out of it after an observed AGX residency-commit crash; render/compute encoders explicitly `useHeaps` for live sparse heaps. | Keep iBuilder's resource ownership / retire rules; branch how resources are made visible to each backend. Sparse heap treatment is a separate M3 implementation, not a general rule for all heaps. |
+
+The iBuilder source has some matching function names (for example `mtl_init_once`, `m4_end`, `enc_r_begin_pass`, `enc_r_end_pass`, `enc_c_begin`, `enc_b_begin`, `res_add`, `res_remove`), but the surrounding implementation has evolved. The source audit therefore uses these as mapping anchors only; function-name overlap is not proof of identical lock order, lifetime, barrier or queue semantics.
+
+### Initial direct-submit implementation boundary
+
+The first M3 code batch should cover only the direct-submit mode:
+
+- Backend choice and M3 queue/fence creation in `mtl_init_once`.
+- M3 classic command-buffer creation, feedback/completion and event signaling in the `nvn_rec.h` adapter, with deferred encoding disabled by default on M3.
+- `DmTable3` storage and per-stage binding, GPU-address-to-buffer-range resolution, and classic render / compute / blit wrappers.
+- Completion-based resource retirement, upload ordering and one-queue drawable presentation.
+- A minimal M3 device smoke test for submit completion, fence progress, resource binding, direct/indexed/indirect drawing, compute dispatch, copies, texture readback and present.
+
+Do not yet port MTL4's producer-coverage optimizations, independent present queue, MetalFX, counter heaps or pipeline-archive specialization. Keep these optional / disabled until the core path passes. Sparse textures, object/mesh and shader MSL 3.2 remain explicit follow-up gates; they are not implied by a successful first triangle test.
+
 ## Patch routing and host-build integration
 
 The source port must be split across the repository's three patch layers. This is not interchangeable:
