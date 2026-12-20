@@ -1,0 +1,76 @@
+diff --git a/dm/gfx/nvn/nvn_mtl.m b/dm/gfx/nvn/nvn_mtl.m
+index 16901b1..0000000 100644
+--- a/dm/gfx/nvn/nvn_mtl.m
++++ b/dm/gfx/nvn/nvn_mtl.m
+@@ -48,5 +48,6 @@
+ #include "nvn_gpu_keep.h"
+ #include "nvn_present_history.h"
+ #include "nvn_timestamp.h"
++#include "nvn_mtl3_spans.h"
+ #include "nvn_pso_ds.h"
+ #include "msl_image.h"
+@@ -491,3 +492,5 @@
+ static id<MTLCommandBuffer> cl_cb(void) { id<MTLCommandBuffer> cb = [g_q commandBuffer]; res_name(cb, nil); return cb; }
+ static NSHashTable *g_res_objects;
++static nvn_mtl3_span_table g_m3_addr_audit;
++static int g_m3_addr_audit_state = -1;   // guarded by g_res_mu: -1 unknown, 0 off, 1 on, -2 failed
+ static _Atomic unsigned g_image_heap_n, g_image_heap_comp_n, g_big_n, g_pair_n, g_sparse_n;   // g_big_n: large pools in chunks, whose buffers overlap (BIG_MIN); g_pair_n: storage pairs (pair_texture); g_sparse_n: sparse virtual pools whose runs alias physical pools and replaced run buffers
+@@ -547,6 +550,41 @@
+ static void res_q_put(id<MTLAllocation> r, int add) {   // Caller holds g_res_mu
+     if (g_res_qn == g_res_qcap) { g_res_qcap = g_res_qcap ? 2 * g_res_qcap : 256; g_res_q = realloc_or_die(g_res_q, g_res_qcap * sizeof *g_res_q, "the residency changes"); }
+     g_res_q[g_res_qn++] = (res_op){CFBridgingRetain(r), add};
+ }
++// Optional, read-only audit of Metal GPU virtual-address ranges. NVN guest pools can overlap in CPU
++// memory while their MTLBuffer wrappers have distinct gpuAddress ranges; this probe indexes only
++// the latter. It is diagnostic scaffolding for the Metal 3 resolver, not a renderer backend switch.
++// Every function below is called with g_res_mu held, so the span table needs no second lock.
++static int m3_addr_audit_on(void) {
++    if (g_m3_addr_audit_state == -1)
++        g_m3_addr_audit_state = getenv("DM_NVN_M3_ADDR_AUDIT") ? 1 : 0;
++    return g_m3_addr_audit_state == 1;
++}
++static void m3_addr_audit_fail(id<MTLBuffer> b, const char *where, int result) {
++    MLOG("[RED] Metal 3 address audit disabled: %s returned %d for buffer %p GPU %#llx length %#llx",
++         where, result, (__bridge void *)b, (unsigned long long)b.gpuAddress, (unsigned long long)b.length);
++    nvn_mtl3_spans_destroy(&g_m3_addr_audit);
++    g_m3_addr_audit_state = -2;
++}
++static void m3_addr_audit_add(id<MTLBuffer> b) {
++    if (!b || !b.length || !m3_addr_audit_on()) return;
++    uint64_t base = b.gpuAddress, length = (uint64_t)b.length;
++    uintptr_t token = (uintptr_t)(__bridge void *)b, found = 0;
++    uint64_t offset = 0;
++    nvn_mtl3_span_result r = nvn_mtl3_spans_add(&g_m3_addr_audit, base, length, token);
++    if (r != NVN_MTL3_SPAN_OK ||
++        !nvn_mtl3_spans_find(&g_m3_addr_audit, base, &found, &offset) ||
++        found != token || offset != 0 ||
++        !nvn_mtl3_spans_find(&g_m3_addr_audit, base + length - 1, &found, &offset) ||
++        found != token || offset != length - 1) {
++        m3_addr_audit_fail(b, "register / boundary lookup", r);
++    }
++}
++static void m3_addr_audit_remove(id<MTLBuffer> b) {
++    if (!b || !b.length || !m3_addr_audit_on()) return;
++    uintptr_t token = (uintptr_t)(__bridge void *)b;
++    nvn_mtl3_span_result r = nvn_mtl3_spans_remove(&g_m3_addr_audit, b.gpuAddress, token);
++    if (r != NVN_MTL3_SPAN_OK) m3_addr_audit_fail(b, "remove", r);
++}
+ int dm_guest_file_active(void);   // 1 when DM_GUEST_FILE is active (hle_svc.c; weak stub in t_host_stubs.c)
+ static void res_add_at(id<MTLAllocation> allocation, int line) { @autoreleasepool {
+@@ -577,5 +613,7 @@
+             return;
+         }
+     }
++    if ([(id)r conformsToProtocol:@protocol(MTLBuffer)])
++        m3_addr_audit_add((id<MTLBuffer>)r);
+     { int k = 0; while (k < RS_SITES - 1 && g_rs_site[k].line && g_rs_site[k].line != line) k++; g_rs_site[k].line = line; g_rs_site[k].n++; g_rs_site[k].bytes += res_bytes(r); }
+     if (fw.p) file_wire_record(fw, fw_ns);
+@@ -586,6 +624,8 @@
+     if (!r) return;
+     pthread_mutex_lock(&g_res_mu);
+     if (![g_res_objects containsObject:r]) { pthread_mutex_unlock(&g_res_mu); return; }
++    if ([(id)r conformsToProtocol:@protocol(MTLBuffer)])
++        m3_addr_audit_remove((id<MTLBuffer>)r);
+     res_q_put(r, 0);
+     [g_res_objects removeObject:r];
+     g_rs_rm++;
