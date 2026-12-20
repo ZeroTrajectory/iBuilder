@@ -40,6 +40,18 @@ Likewise, `DM_PSO_MTL4=0` or selecting the classic `MTLDevice` pipeline compiler
 
 - A history check of `seedds/nxnative:dm/gfx/nvn/nvn_mtl.m` found that the earliest revision currently present in that file's public Git history is `d1b17080ede20b89fffdfb570f80d46369433b21` (2026-10-12); that first tracked revision already contains 121 `MTL4` references. The repository file history therefore does not provide a complete pre-Metal-4 NVN backend to restore. This does not rule out reusable classic-Metal code in other projects or branches, but that code must be located and audited separately.
 
+
+## External reference audit
+
+A related public project, `ly05010419/MacNativeGames`, contains an experimental `m3_compat.m` under `games/tomodachi/third_party/d2r_gfx/gfx/nvn/`. It sketches useful adapters: GPU-address-to-`MTLBuffer` lookup, classic encoder resource binding, command-buffer completion callbacks, timestamp sampling and indexed draws.
+
+It is **not a working Metal 3 backend** in that repository:
+- `m3_compat.h` deliberately emits `#error "Only Metal 4 is supported (macOS 26 or newer)."` when `DM_NVN_M3` is enabled;
+- `games/tomodachi/Makefile` hard-requires `BACKEND=metal4`, sets `DM_NVN_M3=0`, and sets macOS minimum version 26.0;
+- the searched helper symbols (`m3_buf_add`, `m3_commit`, `m3_attach`) have no additional indexed call sites.
+
+Treat this code as a design sketch only. It may help shape adapter APIs, but it does not solve the main queue, resource-lifetime, aliasing, synchronization, sparse-texture or presentation requirements. Do not copy it into the shipping path without completing and validating those areas.
+
 ## Porting strategy
 
 Implement a real backend boundary in the engine and keep the existing Metal 4 implementation intact:
