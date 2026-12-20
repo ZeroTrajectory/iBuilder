@@ -1,0 +1,144 @@
+diff --git a/dm/gfx/nvn/nvn_mtl3_vseg.h b/dm/gfx/nvn/nvn_mtl3_vseg.h
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/dm/gfx/nvn/nvn_mtl3_vseg.h
+@@ -0,0 +1,72 @@
++// Portable helper for resolving contiguous sparse virtual-pool base segments.
++// Input ranges are sorted by lo; REACH_SPAN overlays are ignored.
++#pragma once
++#include <stddef.h>
++#include <stdint.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++enum {
++    NVN_MTL3_VSEG_VIRTUAL = 1u << 0,
++    NVN_MTL3_VSEG_SPAN = 1u << 1
++};
++
++typedef struct nvn_mtl3_vseg {
++    uint64_t lo;
++    uint64_t hi;       // exclusive
++    unsigned flags;
++} nvn_mtl3_vseg;
++
++// Find the contiguous virtual base-segment run containing address.
++// The caller supplies base segments sorted by lo. Overlay spans may be
++// interleaved and are ignored. Adjacent virtual segments join; gaps and
++// non-virtual segments terminate the run. Returns 1 on success.
++static inline int nvn_mtl3_vseg_contiguous(
++        const nvn_mtl3_vseg *segments, size_t count, uint64_t address,
++        uint64_t *out_lo, uint64_t *out_hi, size_t *out_base) {
++    if (out_lo) *out_lo = 0;
++    if (out_hi) *out_hi = 0;
++    if (out_base) *out_base = 0;
++    if (!segments || !count) return 0;
++
++    size_t pos = count;
++    for (size_t i = 0; i < count; ++i) {
++        const nvn_mtl3_vseg *s = &segments[i];
++        if (s->flags & NVN_MTL3_VSEG_SPAN) continue;
++        if (s->hi <= s->lo) continue;
++        if (s->lo <= address && address < s->hi &&
++            (s->flags & NVN_MTL3_VSEG_VIRTUAL)) {
++            pos = i;
++            break;
++        }
++    }
++    if (pos == count) return 0;
++
++    uint64_t lo = segments[pos].lo;
++    uint64_t hi = segments[pos].hi;
++
++    for (size_t i = pos; i > 0;) {
++        --i;
++        const nvn_mtl3_vseg *s = &segments[i];
++        if (s->flags & NVN_MTL3_VSEG_SPAN) continue;
++        if (!(s->flags & NVN_MTL3_VSEG_VIRTUAL) || s->hi != lo) break;
++        lo = s->lo;
++    }
++    for (size_t i = pos + 1; i < count; ++i) {
++        const nvn_mtl3_vseg *s = &segments[i];
++        if (s->flags & NVN_MTL3_VSEG_SPAN) continue;
++        if (!(s->flags & NVN_MTL3_VSEG_VIRTUAL) || s->lo != hi) break;
++        hi = s->hi;
++    }
++
++    if (out_lo) *out_lo = lo;
++    if (out_hi) *out_hi = hi;
++    if (out_base) out_base[0] = pos;
++    return 1;
++}
++
++#ifdef __cplusplus
++}
++#endif
+diff --git a/dm/gfx/tests/t_nvn_mtl3_vseg.c b/dm/gfx/tests/t_nvn_mtl3_vseg.c
+new file mode 100644
+index 0000000..0000000
+--- /dev/null
++++ b/dm/gfx/tests/t_nvn_mtl3_vseg.c
+@@ -0,0 +1,60 @@
++#include <stdio.h>
++#include <stdlib.h>
++#include "../nvn/nvn_mtl3_vseg.h"
++
++static unsigned checks, failures;
++#define CHECK(expr, label) do { checks++; if (!(expr)) { failures++; fprintf(stderr, "FAIL %s (line %d)\n", label, __LINE__); } } while (0)
++
++static void test_contiguous_virtual_run(void) {
++    const nvn_mtl3_vseg s[] = {
++        {0x1000, 0x2000, NVN_MTL3_VSEG_VIRTUAL},
++        {0x1800, 0x2800, NVN_MTL3_VSEG_VIRTUAL | NVN_MTL3_VSEG_SPAN},
++        {0x2000, 0x3000, NVN_MTL3_VSEG_VIRTUAL},
++        {0x3000, 0x4000, NVN_MTL3_VSEG_VIRTUAL}
++    };
++    uint64_t lo = 0, hi = 0; size_t base = 99;
++    CHECK(nvn_mtl3_vseg_contiguous(s, 4, 0x2800, &lo, &hi, &base),
++          "address in second base segment resolves");
++    CHECK(lo == 0x1000 && hi == 0x4000 && base == 2,
++          "adjacent base segments join and overlay span is ignored");
++}
++
++static void test_gap_and_nonvirtual_boundary(void) {
++    const nvn_mtl3_vseg gap[] = {
++        {0x1000, 0x2000, NVN_MTL3_VSEG_VIRTUAL},
++        {0x3000, 0x4000, NVN_MTL3_VSEG_VIRTUAL}
++    };
++    uint64_t lo = 0, hi = 0;
++    CHECK(nvn_mtl3_vseg_contiguous(gap, 2, 0x1800, &lo, &hi, NULL),
++          "first side of gap resolves");
++    CHECK(lo == 0x1000 && hi == 0x2000, "gap stops run");
++    const nvn_mtl3_vseg mixed[] = {
++        {0x1000, 0x2000, NVN_MTL3_VSEG_VIRTUAL},
++        {0x2000, 0x3000, 0},
++        {0x3000, 0x4000, NVN_MTL3_VSEG_VIRTUAL}
++    };
++    CHECK(nvn_mtl3_vseg_contiguous(mixed, 3, 0x1800, &lo, &hi, NULL),
++          "virtual segment before nonvirtual resolves");
++    CHECK(lo == 0x1000 && hi == 0x2000, "nonvirtual segment stops run");
++    CHECK(!nvn_mtl3_vseg_contiguous(mixed, 3, 0x2800, &lo, &hi, NULL),
++          "nonvirtual segment is not a virtual run");
++}
++
++static void test_miss_and_outputs(void) {
++    const nvn_mtl3_vseg s[] = {{0x1000, 0x2000, NVN_MTL3_VSEG_VIRTUAL}};
++    uint64_t lo = 7, hi = 8; size_t base = 9;
++    CHECK(!nvn_mtl3_vseg_contiguous(s, 1, 0x2000, &lo, &hi, &base),
++          "exclusive end misses");
++    CHECK(lo == 0 && hi == 0 && base == 0, "miss clears outputs");
++    CHECK(!nvn_mtl3_vseg_contiguous(NULL, 0, 0x1000, NULL, NULL, NULL),
++          "empty input misses");
++}
++
++int main(void) {
++    test_contiguous_virtual_run();
++    test_gap_and_nonvirtual_boundary();
++    test_miss_and_outputs();
++    printf("%s t_nvn_mtl3_vseg: %u checks, %u failures\n",
++           failures ? "FAIL" : "PASS", checks, failures);
++    return failures ? EXIT_FAILURE : EXIT_SUCCESS;
++}
