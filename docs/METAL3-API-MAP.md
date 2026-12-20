@@ -65,9 +65,38 @@ S2Arm also has a native dual-backend smoke test, `graphics/nvn/tests/t_nvn_m3.m`
 - S2Arm M3 offline helper shader builds: [`graphics/metal/Makefile`](https://github.com/jhaizhou-ops/S2Arm/blob/8860002a02aa7c21d3e80a9193be3037e14e125d/graphics/metal/Makefile), which builds a separate iOS 18 / Metal 3.2 helper-metallib set.
 - S2Arm platform and evidence limits: [`README.md`](https://github.com/jhaizhou-ops/S2Arm/blob/8860002a02aa7c21d3e80a9193be3037e14e125d/README.md), [validation evidence](https://github.com/jhaizhou-ops/S2Arm/blob/8860002a02aa7c21d3e80a9193be3037e14e125d/docs/validation/EVIDENCE.md), and [real-device game list](https://github.com/jhaizhou-ops/S2Arm/blob/8860002a02aa7c21d3e80a9193be3037e14e125d/docs/兼容性清单.md).
 
+## Newly confirmed blocker: the command recorder is also Metal 4-specific
+
+The first implementation slice is larger than the entry points in `nvn_mtl.m`. iBuilder's recorder/replay layer is a second, separately compiled NVN component and currently records Metal 4 object types and selectors directly:
+
+- In the pinned iBuilder `nvn_rec.h`, the replay switch creates a Metal 4 command buffer (`RO_CB_NEW`), begins it with an `MTL4CommandAllocator`, ends it, and handles commits through `MTL4CommitOptions` and `g_q4` (`RO_CB_NEW` through `RO_COMMIT_REAL`, approximately lines 246–271).
+- The same replay switch creates `MTL4RenderCommandEncoder` / `MTL4ComputeCommandEncoder`, sets `MTL4ArgumentTable` objects and resource IDs, and dispatches MTL4-only draw/copy/acceleration-structure/timestamp operations (approximately lines 273–338). Merely making `mtl_init_once()` choose a classic queue would leave this layer calling unavailable APIs.
+- The S2Arm reference makes the corresponding change in its own `nvn_rec.h`: it adds M3-specific recorder operations such as `RO_M3_WAIT`, `RO_M3_UPD`, `RO_M3_BUF`, `RO_M3_TEX`, `RO_M3_SMP`, `RO_CB_BLIT`, `RO_CE_BEGIN_D` and `RO_COMMIT_M3`; the replay then uses classic render/compute encoders, classic per-stage buffer/texture/sampler setters, and a completion-handler-based commit. See its replay switch at lines 144–248 and the `rec_cb_new` / `rec_commit_m3` adapters at lines 459–471.
+- S2Arm's `m3_cb()` creates a classic `MTLCommandBuffer`; `m3_commit()` translates feedback callbacks to `addCompletedHandler:`, encodes an optional `MTLSharedEvent` signal, and commits. It deliberately has no MTL4 allocator / begin / end lifecycle. Its M3 encoder path also resolves GPU addresses to real buffer + offset before binding. These are semantic changes, not typedef substitutions.
+
+Source references:
+- [iBuilder pinned recorder/replay source, `nvn_rec.h`](https://github.com/seedds/nxnative/blob/c0c465fae981cc9b35f61e4042525d8ab8767568/dm/gfx/nvn/nvn_rec.h#L240-L338).
+- [S2Arm dual-backend recorder/replay switch](https://github.com/jhaizhou-ops/S2Arm/blob/8860002a02aa7c21d3e80a9193be3037e14e125d/graphics/nvn/gfx/nvn/nvn_rec.h#L136-L248).
+- [S2Arm classic command-buffer / commit adapter](https://github.com/jhaizhou-ops/S2Arm/blob/8860002a02aa7c21d3e80a9193be3037e14e125d/graphics/nvn/gfx/nvn/nvn_rec.h#L459-L471).
+- [S2Arm M3 buffer-address resolver and binding support](https://github.com/jhaizhou-ops/S2Arm/blob/8860002a02aa7c21d3e80a9193be3037e14e125d/graphics/nvn/gfx/nvn/nvn_mtl.m#L410-L470).
+
+### First source patch boundary
+
+For this iBuilder revision, the first *buildable* Metal 3 slice must be treated as one coordinated patch set, not a queue-only patch:
+
+1. `nvn_mtl.m`: select the Metal 3 backend before any MTL4 object is created; keep a classic `MTLCommandQueue`, residency policy, `MTLFence` and shared-event completion state; branch upload and main submission creation.
+2. `nvn_rec.h`: add a classic command-buffer lifecycle and completion adapter; branch replay of render, compute, blit, draw-indirect, copy and event operations; keep the existing M4 recorder path unchanged.
+3. `nvn_mtl.m` encoder/binding helpers: provide classic encoder wrappers, per-stage binding tables and a complete GPU-address-to-buffer-range resolver. Validate buffer subranges, texture/sampler slots, object/mesh stages, indirect/index addresses and aliasing.
+4. Presentation: first use a single classic queue and classic drawable presentation; do not bring over the independent M4 present queue or MetalFX path in this first slice.
+5. Build products: produce an iOS 18-compatible host dylib and MSL 3.2 helper libraries, with a distinct shader-chain/cache identity.
+
+The current host recipe has a specific hook for these changes: `scripts/build-host.sh` applies host-level patches in `engine-patches-next/host/00[1-9][0-9]-*.patch` to the compiled copy of `nvn_mtl.m` after the earlier host patches; it verifies these patches were applied through `engine-patches-next/load/0210`. Thus a future source patch must be wired into that compile-copy path and the host manifest, not merely committed in the app project. The recipe currently reports device targets beginning at iOS 26.0, so the host build target and final dylib load command must also be deliberately changed and checked for iOS 18.7.
+
+No part of this recorder/queue/encoder source port has been committed yet. This section records the verified patch boundary; it is not a claim that the M3 backend already builds.
+
 ## Recommended implementation order
 
-1. Add a compile-time M3 backend switch and classic queue / command-buffer / event-fence path while retaining the Metal 4 path unchanged.
+1. Port `nvn_mtl.m` and `nvn_rec.h` together: add the M3 backend switch, classic queue / command-buffer / event-fence lifecycle, and matching recorder/replay operations while retaining the Metal 4 path unchanged.
 2. Port render / compute / blit encoder wrappers and GPU-address-to-buffer binding, with tests for every binding slot and indexed draw.
 3. Establish correct resource residency and synchronization on the target queue arrangement; test pool reuse, uploads, render-target aliases and present ordering.
 4. Port classic pipeline compilation and compatible shader language selection. Keep M4 pipeline archives and MetalFX off in the first M3 build.
