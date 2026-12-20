@@ -261,3 +261,25 @@ The pinned NVN source audit narrows the correct lifecycle hooks further. Registe
 This means a safe first runtime integration should be owned by the pool table and updated at buffer publication / replacement / removal while `g_mu` is held. It must also cover lazy chunk materialization and chunk growth. The registry should hold a non-owning identity or a stable token only; the existing pool / deferred-release machinery remains responsible for strong ownership and GPU lifetime. Lookup must take a strong local retain before dropping the lock, or otherwise use an equivalent lifetime-safe handoff. A simple pointer token returned after unlocking is not safe.
 
 The audit also confirms why `res_add_at` remains useful only as a diagnostic cross-check: pool buffers enter the address table before first residency, and some internal buffers are not NVN pool entries at all. A complete resolver therefore needs two explicitly distinguished populations (NVN pool-backed GPU VAs and separately registered internal GPU buffers), with collision checks across both. No runtime hooks were changed in this step.
+
+
+## Seventh source audit: exact pool lifecycle hooks for the authoritative M3 resolver
+
+A comparison against the independently maintained Metal 3 pool implementation in `iceorange-dev/manosaba-mobile` clarified the ownership model, and the pinned iBuilder source was then traced at the corresponding functions. The resolver must not be driven by residency callbacks: it must mirror the live `g_pools` entries while the pool mutex `g_mu` is held.
+
+The required registration points in the pinned iBuilder source are:
+
+- `pool_new_put`: register a pre-created ordinary pool buffer when its `pool_ent` is published. This covers the non-chunked ordinary-pool path.
+- `pool_materialize`: register a lazy buffer immediately after it is created and assigned to a sparse / physical-backed `pool_ent`.
+- `big_new`: register every newly created large-pool chunk, including a whole-pool promotion. Chunk growth creates a replacement entry before the old entry is retired.
+- `pool_take_out`: unregister each removed pool entry, including cross-segment sparse spans, before it is removed from `g_pools`.
+- `big_take_chunks_locked`: unregister each chunk it removes during promotion / retirement.
+- `big_lookup`: when a chunk is lengthened and its old entry is replaced in-place, unregister the old buffer and keep the new buffer's registration. This path is distinct from whole-pool deletion.
+
+All of these functions are called with `g_mu` held (or explicitly document that requirement). The existing `g_keep` array owns live pool-buffer references; retired buffers are transferred to `gone` and passed to `pool_gone_release`, which schedules their release against the relevant submission fence. The span table must remain non-owning. A lookup used by an encoder must acquire a strong local Objective-C reference while still protected by `g_mu`, or use an equivalent lifetime-safe handoff; returning a raw token after unlocking is not safe.
+
+This also identifies a necessary correction to the earlier diagnostic patch 0015: registering in `res_add_at` / removing in `res_remove` is not a complete or authoritative pool lifecycle. It sees buffers only when they become resident, misses not-yet-resident pool buffers and lazy/chunk publication timing, and cannot represent the complete set of GPU-addressable pool entries. It must be replaced or demoted to a cross-check once the pool-owned resolver is integrated; the two registration schemes must not both insert the same buffer into one table.
+
+The reference implementation's own `pool_ent` uses a non-owning buffer pointer alongside a separate strong-reference collection, and defers removed-buffer release until submissions complete. That validates the ownership separation, but its code is not a drop-in patch: iBuilder's pinned source has different structures, sparse semantics, and a much larger MTL4-only command path.
+
+**Implementation status:** this is a source-level integration map, not a runtime change. No new host patch is claimed in this audit. The next code change must implement the registration/removal calls at all six lifecycle points, provide a safe retained lookup API, and add tests for ordinary pools, lazy materialization, chunk replacement, sparse replacement, and address reuse before any draw/compute binding is switched to it.
