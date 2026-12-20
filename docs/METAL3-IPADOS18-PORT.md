@@ -344,3 +344,20 @@ Tests cover joining adjacent base segments with an overlay present, stopping at 
 ### Portable sparse-run helper test result
 
 The 0308 helper's test logic was compiled with Clang in a local standalone C11 harness using `-O2 -Wall -Wextra -Werror`; all 10 checks passed. This is an independent helper-level check only: it is not the repository's Makefile target, not a build of `nvn_mtl.m`, and not an Apple SDK or device test. The patch artifacts' unified-diff hunk counts were also checked against their actual added/removed/context lines; 0307 and 0308 now match.
+
+
+## Eleventh implementation step: reconcile sparse-span design with the current upstream implementation
+
+Reviewed current upstream commit `seedds/nxnative@6a17448743fbdac36297cd3f3c8eb43f6e0027d2`, specifically `dm/gfx/nvn/nvn_mtl.m`, `dm/gfx/tests/t_sparse_seg.m`, and the sparse-memory incident notes. This is a newer reference than the pinned port baseline `c0c465fae981cc9b35f61e4042525d8ab8767568`.
+
+The source-level behavior is now clear:
+
+- The authoritative sparse run is not a standalone sorted interval array. `g_pools` owns pool entries; `g_pidx` is a sorted index over their indices, and `pidx_sort()` maintains it. `vseg_contig_locked` binary-searches the last base candidate at or before the address, walks backward to find the containing non-overlay base entry, verifies the virtual-pool flag, then expands over adjacent virtual base entries while skipping `REACH_SPAN` overlays.
+- `REACH_SPAN` is a real on-demand zero-copy `MTLBuffer` over the contiguous guest virtual range. `vspan_get_locked` first reuses a covering span, page-aligns the backing range, creates the buffer, retires smaller spans subsumed by the new one, and publishes the new entry while the caller holds `g_mu`.
+- Cross-segment resolution is length-sensitive. `pool_find_ex_pc` returns an existing base entry when the requested range fits; otherwise it may return/create a `REACH_SPAN`. For `MTL_LEN_UNKNOWN`, it first consults the live `NVNbuffer` range table (`g_vbuf`) and constrains the requested reach to that live buffer when available. A short chunk cannot satisfy unknown-length lookup.
+- Span invalidation is part of pool removal: `pool_take_out` removes overlapping `REACH_SPAN` entries when a sparse virtual range is unmapped or replaced. A resident span may also reclaim covered base buffers only when those base buffers are residency-only and have no other or texture reads.
+- The upstream test is an integration test, not merely an interval helper test: `t_sparse_seg.m` checks 4 MiB-aligned mappings, direct GPU table lookup, invalidation when a middle segment is unmapped, preservation of unaffected segments, and bounded/unknown-length lookup behavior. It also covers texture-only sparse segments and lazy physical buffers.
+
+**Important scope correction for patch 0308:** `nvn_mtl3_vseg_contiguous` is only a portable algorithm sketch for joining adjacent virtual base ranges. It does not implement the upstream `g_pidx` binary-search/index invariants, absolute 4 MiB segmentation, `pool_ent` semantics, real `REACH_SPAN` buffer creation/reuse, `NVNbuffer` bounds, or span invalidation. It must not be wired into runtime as a replacement for `vseg_contig_locked`. Its value is limited to isolated helper tests until it is either adapted to the real pool index or retired.
+
+**Next safe porting target:** first transplant the data-model pieces into the pinned baseline (pool-entry reach kind, sorted pool index, live-buffer range table and generation), without creating Metal buffers yet. Then add a host integration test that exercises the exact pinned baseline pool table. Only after that should `vseg_contig_locked` and `vspan_get_locked` be ported, with GPU fill + middle-segment unmap tests and fence-safe retirement. No runtime code was changed in this review.
