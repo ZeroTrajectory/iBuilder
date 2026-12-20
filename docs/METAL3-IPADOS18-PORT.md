@@ -37,6 +37,9 @@ The source does contain a classic Metal fallback, but it is deliberately limited
 
 Likewise, `DM_PSO_MTL4=0` or selecting the classic `MTLDevice` pipeline compiler is not sufficient: it changes pipeline creation, not the main NVN command queue/encoder/resource synchronization architecture.
 
+
+- A history check of `seedds/nxnative:dm/gfx/nvn/nvn_mtl.m` found that the earliest revision currently present in that file's public Git history is `d1b17080ede20b89fffdfb570f80d46369433b21` (2026-10-12); that first tracked revision already contains 121 `MTL4` references. The repository file history therefore does not provide a complete pre-Metal-4 NVN backend to restore. This does not rule out reusable classic-Metal code in other projects or branches, but that code must be located and audited separately.
+
 ## Porting strategy
 
 Implement a real backend boundary in the engine and keep the existing Metal 4 implementation intact:
