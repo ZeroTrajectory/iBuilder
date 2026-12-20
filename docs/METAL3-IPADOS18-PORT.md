@@ -51,7 +51,7 @@ The audit has not been built in the complete host worktree or run on a real iPad
 
 Base patch `0305-nvn-metal3-gpu-address-range-lookup.patch` adds `nvn_mtl3_spans_find_range`: it resolves a requested byte range only when the entire range fits inside one registered Metal buffer. It rejects zero-length and overflowing queries, addresses at the exclusive end, ranges that extend beyond a buffer, and ranges that cross into an adjacent buffer even when the address intervals touch.
 
-The new test adds nine checks for full-buffer lookup, subranges and boundary / overflow rejection. The helper remains a portable primitive; it is not yet wired into live draw, compute, indirect-draw, or blit bindings. No complete host build or real-device test has been performed.
+The new test adds eleven checks for full-buffer lookup, subranges and boundary / overflow rejection. The helper remains a portable primitive; it is not yet wired into live draw, compute, indirect-draw, or blit bindings. No complete host build or real-device test has been performed.
 
 
 ## Confirmed engine blockers
