@@ -72,3 +72,10 @@ diff --git a/dm/gfx/tests/t_nvn_mtl3_spans.c b/dm/gfx/tests/t_nvn_mtl3_spans.c
  int main(void) {
      test_empty_and_bounds();
      test_order_gaps_and_adjacency();
+@@ -110,5 +110,6 @@
+     test_overlap_and_invalid();
+     test_remove_and_reuse();
+     test_growth_and_binary_search();
+     test_distinct_gpu_ranges_for_shared_cpu_backing();
++    test_find_range_containment();
+     printf("%s t_nvn_mtl3_spans: %u checks, %u failures\n",
