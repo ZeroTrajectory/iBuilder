@@ -130,6 +130,19 @@ Source evidence:
 - [S2Arm M3-specific recorder default](https://github.com/jhaizhou-ops/S2Arm/blob/8860002a02aa7c21d3e80a9193be3037e14e125d/graphics/nvn/gfx/nvn/nvn_rec.h#L105-L132).
 - [S2Arm classic command-buffer creation / commit routing](https://github.com/jhaizhou-ops/S2Arm/blob/8860002a02aa7c21d3e80a9193be3037e14e125d/graphics/nvn/gfx/nvn/nvn_rec.h#L459-L489).
 
+## First source artifact committed: backend selector and CPU test
+
+The branch now contains its first executable engine-source patch artifact: `engine-patches-next/base/0302-nvn-metal-backend-selector.patch`. Because `scripts/make-next-base.sh` applies every patch in `engine-patches-next/base/*.patch` after 0301, this patch adds:
+
+- `dm/gfx/nvn/nvn_be.h`: a pure-C selector that chooses Metal 3 on systems below iOS/macOS 26, chooses Metal 4 only when the OS is 26+ and the device reports the Metal 4 GPU family, and accepts the explicit `NXGAL_BE=mtl3` override.
+- `dm/gfx/tests/t_nvn_be.c`: ten CPU-only cases for OS / GPU-family / override combinations.
+- `dm/gfx/tests/Makefile`: a no-game-data build target for the selector test.
+- `scripts/build-host.sh`: includes `nvn_be` in the optional `HOST_TESTS=1` self-test list.
+
+**Verification performed:** both changed Makefile hunks were checked against the exact pinned nxnative `c0c465fa` file and matched without fuzz. The selector test was compiled with Clang using `-std=c11 -O2 -Wall -Wextra -Werror` and ran successfully: 10 cases, 0 failures.
+
+**Scope limit:** this patch does not yet include the selector from `nvn_mtl.m` or create any Metal objects. It does not switch the runtime backend, add a classic queue, bind resources, compile MSL 3.2, or build a host dylib. It is a tested pure-C foundation for the subsequent runtime patch, not a Metal 3 compatibility milestone by itself.
+
 ## Direct-submit function mapping against the pinned engine
 
 The M3 reference's useful code is not a standalone set of functions. It changes a group of existing seams together:
