@@ -292,3 +292,14 @@ Added base patch `0306-nvn-metal3-gpu-address-transactional-replace.patch`. It e
 The accompanying tests cover successful replacement with a longer new chunk, preservation of unrelated spans, rejection of overlap with rollback, and rejection of stale old identities. This primitive is intended for the chunk-lengthening case in `big_lookup`, where the new chunk is created before the old entry is retired. It does not by itself solve the multi-entry sparse-run replacement transaction; that requires a batch operation or a caller-held lock across all removals and additions.
 
 **Validation status:** the patch artifact has been committed, but this session has not compiled or run the repository's host test target for patch 0306. It is a pure-C helper change, not a runtime integration. The authoritative pool lifecycle hooks and safe retained Objective-C lookup remain outstanding.
+
+
+## Ninth implementation step: atomic batch span updates for sparse replacement
+
+Added base patch `0307-nvn-metal3-gpu-address-batch-transaction.patch`. The new `nvn_mtl3_spans_apply` API accepts exact old identities (base + token, with zero length) and a list of new (base, length, token) intervals. It clones the current sorted table, applies every removal and insertion to the clone, and swaps the clone into the live table only after the entire batch succeeds. A stale removal, invalid range, duplicate token, overlap, or allocation failure leaves the original table untouched.
+
+The test additions model a sparse replacement involving two old physical spans and two new spans, verify unrelated mappings survive, and verify that a conflict in a later addition rolls back earlier successful operations in the same batch. A stale removal is also required to reject the entire transaction.
+
+A follow-up correction tightened removal validation: removal entries must have a non-zero token and zero length. The patch artifact now contains that corrected check.
+
+**Validation status:** patch 0307 is committed as a source patch artifact; it has not yet been applied to the pinned host worktree or compiled by the repository's test target. This is still resolver infrastructure, not pool lifecycle integration or a working renderer. The next integration must stage the batch while holding `g_mu`, and must separately preserve the old buffers' strong references until their GPU submission fences permit release.
