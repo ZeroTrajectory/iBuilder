@@ -90,7 +90,7 @@ index 0000000..0000000
 +        {"mtl3", 1, 0, NVN_BE_MTL3, "forced by NXGAL_BE=mtl3"},
 +    };
 +    int failed = 0;
-+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
++    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
 +        const char *why = NULL;
 +        int got = nvn_be_pick(cases[i].env, cases[i].os26,
 +                              cases[i].family4, &why);
