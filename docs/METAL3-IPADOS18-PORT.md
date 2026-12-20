@@ -37,6 +37,16 @@ The new `t_nvn_mtl3_spans` test was compiled with Clang (`-std=c11 -O2 -Wall -We
 
 This is still only a portable helper. It is not yet wired into `res_add_at` / `res_remove`, the Metal renderer has no `m3_buf_at` call site, and no classic queue, command buffer or encoder has been connected. Neither source patch currently produces a runnable Metal 3 host or IPA.
 
+
+### Third source patch: optional GPU-address audit
+
+The host patch `engine-patches-next/host/0015-nvn-mtl3-gpu-address-audit.patch` now hooks the span index into the engine's existing `res_add_at` / `res_remove` paths. It is opt-in via `DM_NVN_M3_ADDR_AUDIT=1`; for each resident `MTLBuffer`, it checks the first and last byte of the buffer's Metal GPU-address interval and removes the exact pointer token at retirement. A conflict disables only this diagnostic and writes a log line; it does not change Metal 4 rendering.
+
+This is specifically intended to distinguish overlapping guest CPU backing pages from overlapping Metal GPU virtual-address ranges. Base patch 0304 adds a test for distinct GPU ranges backed by shared CPU memory. The full portable span suite now passes **680 checks, 0 failures** with local Clang.
+
+The audit has not been built in the complete host worktree or run on a real iPad. It sees only buffers registered through the current residency manager and is not yet used by draw/dispatch; it does not constitute the Metal 3 backend.
+
+
 ## Confirmed engine blockers
 
 The upstream engine source at `seedds/nxnative` revision `a3663659`, file `dm/gfx/nvn/nvn_mtl.m`, is about 19,500 lines and contains hundreds of Metal 4 API references. The current engine line is newer still.
